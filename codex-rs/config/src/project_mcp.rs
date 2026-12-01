@@ -12,6 +12,26 @@ use toml::Value as TomlValue;
 
 pub(crate) const FILE_NAME: &str = ".mcp.json";
 
+pub(crate) fn declares_servers(contents: &str) -> bool {
+    parse_servers(contents).is_ok_and(|servers| !servers.is_empty())
+}
+
+fn parse_servers(contents: &str) -> Result<Map<String, Value>, &'static str> {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    let parsed = jsonc_parser::parse_to_serde_value::<Value>(contents, &Default::default());
+    let Ok(Value::Object(mut document)) = parsed else {
+        return Err("expected a JSONC object");
+    };
+    match document.remove("mcpServers") {
+        Some(Value::Object(servers)) => Ok(servers),
+        Some(_) => Err("`mcpServers` must be an object"),
+        None => {
+            document.remove("$schema");
+            Ok(document)
+        }
+    }
+}
+
 pub(crate) struct ProjectMcpConfig {
     pub config: TomlValue,
     pub names: BTreeSet<String>,
@@ -33,21 +53,12 @@ impl ProjectMcpConfig {
             names: BTreeSet::new(),
             warnings: Vec::new(),
         };
-        let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
-        let parsed = jsonc_parser::parse_to_serde_value::<Value>(contents, &Default::default());
-        let Ok(Value::Object(mut document)) = parsed else {
-            result.warn(directory, None, "expected a JSONC object");
-            return result;
-        };
-        let servers = if let Some(servers) = document.remove("mcpServers") {
-            let Value::Object(servers) = servers else {
-                result.warn(directory, None, "`mcpServers` must be an object");
+        let servers = match parse_servers(contents) {
+            Ok(servers) => servers,
+            Err(message) => {
+                result.warn(directory, None, message);
                 return result;
-            };
-            servers
-        } else {
-            document.remove("$schema");
-            document
+            }
         };
         let mut normalized = toml::map::Map::new();
         for (name, value) in servers {

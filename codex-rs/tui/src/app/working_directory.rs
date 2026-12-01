@@ -640,7 +640,7 @@ impl App {
             self.backend_preference_context.local_cwd = Some(cwd.to_path_buf());
         }
         self.runtime_working_directory_override = Some(cwd.to_path_buf());
-        if let Some(message) = project_config_warning(&self.config) {
+        if let Some(message) = project_config_warning(&self.config).await {
             self.chat_widget.add_warning_message(message);
         }
         let message = format!("Working directory changed to: {}", cwd.display());

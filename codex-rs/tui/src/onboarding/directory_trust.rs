@@ -14,6 +14,7 @@ use crate::legacy_core::config::Config;
 use crate::onboarding::trust_directory::TrustCancelAction;
 use crate::onboarding::trust_directory::TrustDirectorySelection;
 use crate::onboarding::trust_directory::TrustDirectoryWidget;
+use crate::onboarding::trust_files::TrustFiles;
 use crate::startup_draft::StartupDraftPump;
 use crate::tui::Tui;
 use codex_app_server_protocol::ClientRequest;
@@ -94,6 +95,23 @@ pub(crate) async fn check_directory_trust(
         }
         let remote_trust_key =
             connected.then(|| project.trust_target.to_string_lossy().into_owned());
+        let mut files = TrustFiles::default();
+        if host == ProjectTrustHost::Local
+            && project.trust_level.is_none()
+            && config.cwd.as_path() == project.cwd.as_path()
+        {
+            let discovery = crate::boxed_future!(config.local_project_trust_files());
+            files.entries = if let Some(draft) = startup_draft.as_deref_mut() {
+                draft.run_until(tui, discovery).await?
+            } else {
+                discovery.await
+            };
+        }
+        let highlighted = if files.entries.is_empty() {
+            TrustDirectorySelection::Trust
+        } else {
+            TrustDirectorySelection::File(0)
+        };
         if let Some(draft) = startup_draft.as_deref_mut() {
             draft.flush_pending_events(tui).await?;
         }
@@ -102,13 +120,14 @@ pub(crate) async fn check_directory_trust(
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
                 restricted: project.trust_level == Some(TrustLevel::Untrusted),
                 existing_task: connected && resumed_thread.is_some(),
+                files,
                 cancel: cancel.unwrap_or(TrustCancelAction::AgentsOverview),
                 cwd: project.cwd,
                 trust_target: project.trust_target,
                 show_windows_create_sandbox_hint: false,
                 should_quit: false,
                 selection: None,
-                highlighted: TrustDirectorySelection::Trust,
+                highlighted,
                 error: None,
             })],
             remote_trust_key,

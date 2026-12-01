@@ -6382,6 +6382,13 @@
         "config": {
           "$ref": "#/definitions/Config"
         },
+        "hasProjectTrustInputs": {
+          "description": "Whether the requested cwd has project inputs to review before granting trust.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "layers": {
           "items": {
             "$ref": "#/definitions/ConfigLayer"

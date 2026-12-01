@@ -55,3 +55,22 @@ where
 }
 
 pub(crate) use crate::boxed_future;
+
+pub(crate) fn run_embedded_tui_scenario(
+    name: &str,
+    scenario: impl AsyncFnOnce() -> color_eyre::Result<()> + Send + 'static,
+) -> color_eyre::Result<()> {
+    // The TUI and embedded app-server load full configurations on the same test thread.
+    const TEST_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(TEST_STACK_SIZE_BYTES)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(boxed_future!(scenario()))
+        })?
+        .join()
+        .expect("embedded TUI test thread panicked")
+}

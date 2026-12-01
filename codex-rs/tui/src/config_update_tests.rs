@@ -2,12 +2,166 @@ use super::*;
 use crate::history_cell::HistoryCell;
 use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
+use crate::legacy_core::config::ProjectTrustFile;
+use crate::legacy_core::config::ProjectTrustFileKind as Kind;
+use crate::test_support::run_embedded_tui_scenario;
 use codex_app_server_client::AppServerClient;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use color_eyre::eyre::WrapErr;
 use pretty_assertions::assert_eq;
 use std::path::Path;
+
+#[test]
+fn project_trust_prompt_requires_workspace_content() -> Result<()> {
+    run_embedded_tui_scenario("tui-project-trust-inputs", project_trust_inputs_scenario)
+}
+
+async fn project_trust_inputs_scenario() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let codex_home = root.join("codex-home");
+    let workspace = root.join("workspace");
+    let cwd = workspace.join("nested");
+    std::fs::create_dir(&codex_home)?;
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "project_doc_fallback_filenames = ['GUIDANCE.md']\nproject_root_markers = ['.test-project-root']\n",
+    )?;
+    std::fs::create_dir_all(&cwd)?;
+    let config = ConfigBuilder::default()
+        .codex_home(codex_home.clone())
+        .harness_overrides(ConfigOverrides {
+            cwd: Some(codex_home.clone()),
+            ..ConfigOverrides::default()
+        })
+        .build()
+        .await?;
+    let app_server =
+        AppServerClient::InProcess(crate::tests::start_test_embedded_app_server(config).await?);
+    let requires_trust = async |scenario: &str, expected| -> Result<()> {
+        for host in [ProjectTrustHost::Local, ProjectTrustHost::Remote] {
+            let consent =
+                read_remote_project_trust(app_server.request_handle(), &cwd, host).await?;
+            assert_eq!(consent.is_some(), expected, "{scenario}");
+        }
+        Ok(())
+    };
+    let reported_files = async || -> Result<Vec<ProjectTrustFile>> {
+        let config = ConfigBuilder::default()
+            .codex_home(codex_home.clone())
+            .harness_overrides(ConfigOverrides {
+                cwd: Some(cwd.clone()),
+                ..ConfigOverrides::default()
+            })
+            .build()
+            .await?;
+        Ok(config.local_project_trust_files().await)
+    };
+    requires_trust("ordinary directory", false).await?;
+    assert!(reported_files().await?.is_empty());
+    std::fs::write(
+        cwd.join("AGENTS.md"),
+        "Project instructions without a root marker.",
+    )?;
+    requires_trust("instructions without a project root", true).await?;
+    assert_eq!(
+        reported_files().await?,
+        vec![ProjectTrustFile {
+            kind: Kind::Instructions,
+            path: cwd.join("AGENTS.md")
+        }]
+    );
+
+    std::fs::create_dir_all(cwd.join(".codex/rules"))?;
+    std::fs::write(cwd.join(".codex/config.toml"), "# no settings\n")?;
+    std::fs::write(cwd.join(".codex/hooks.json"), r#"{"hooks":{}}"#)?;
+    std::fs::write(cwd.join(".codex/rules/local.rules"), "# no rules\n")?;
+    std::fs::write(cwd.join(".mcp.json"), r#"{"mcpServers":{}}"#)?;
+    std::fs::write(cwd.join("AGENTS.override.md"), " \n")?;
+    std::fs::write(
+        workspace.join("GUIDANCE.md"),
+        "Parent project instructions.",
+    )?;
+    requires_trust("empty inputs outside the parent project", false).await?;
+    std::fs::remove_file(cwd.join("AGENTS.override.md"))?;
+    std::fs::remove_file(cwd.join("AGENTS.md"))?;
+    std::fs::create_dir(workspace.join(".git"))?;
+    std::fs::write(workspace.join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    std::fs::write(workspace.join(".test-project-root"), "")?;
+    requires_trust("parent instructions within the project", true).await?;
+    assert_eq!(
+        reported_files().await?,
+        vec![ProjectTrustFile {
+            kind: Kind::Instructions,
+            path: workspace.join("GUIDANCE.md")
+        }]
+    );
+    std::fs::remove_file(workspace.join("GUIDANCE.md"))?;
+    requires_trust("project with empty config and instructions", false).await?;
+
+    let skill_dir = cwd.join(".agents/skills/example");
+    std::fs::create_dir_all(&skill_dir)?;
+    requires_trust("empty skill directory", false).await?;
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: example\ndescription: A repository skill.\n---\n\nSkill instructions.",
+    )?;
+    requires_trust("repository skill", true).await?;
+    assert_eq!(
+        reported_files().await?,
+        vec![ProjectTrustFile {
+            kind: Kind::Skill,
+            path: skill_dir.join("SKILL.md")
+        }]
+    );
+    std::fs::remove_dir_all(cwd.join(".agents"))?;
+
+    for (kind, path, contents) in [
+        (
+            Kind::Configuration,
+            ".codex/config.toml",
+            "developer_instructions = 'Follow project policy'",
+        ),
+        (
+            Kind::Hook,
+            ".codex/hooks.json",
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo hook"}]}]}}"#,
+        ),
+        (
+            Kind::CommandRule,
+            ".codex/rules/local.rules",
+            r#"prefix_rule(pattern=["echo"], decision="allow")"#,
+        ),
+        (
+            Kind::Mcp,
+            ".mcp.json",
+            r#"{"mcpServers":{"local":{"command":"echo"}}}"#,
+        ),
+    ] {
+        std::fs::write(cwd.join(path), contents)?;
+        requires_trust(path, true).await?;
+        assert_eq!(
+            reported_files().await?,
+            vec![ProjectTrustFile {
+                kind,
+                path: cwd.join(path)
+            }]
+        );
+        std::fs::remove_file(cwd.join(path))?;
+        requires_trust(path, false).await?;
+    }
+    std::fs::remove_dir_all(cwd.join(".codex"))?;
+    requires_trust("plain Git repository", false).await?;
+    std::fs::write(
+        workspace.join("GUIDANCE.md"),
+        "Parent project instructions.",
+    )?;
+    write_trusted_project(app_server.request_handle(), &workspace).await?;
+    requires_trust("already trusted project", false).await?;
+    app_server.shutdown().await?;
+    Ok(())
+}
 
 #[test]
 fn app_scoped_key_path_quotes_dotted_app_ids() {
@@ -29,9 +183,12 @@ fn trusted_project_edit_targets_project_trust_level() {
     );
 }
 
-#[tokio::test]
-async fn remote_project_trust_guards_thread_start_and_preserves_repository_decisions() -> Result<()>
-{
+#[test]
+fn remote_project_trust_guards_thread_start_and_preserves_repository_decisions() -> Result<()> {
+    run_embedded_tui_scenario("tui-remote-project-trust", remote_project_trust_scenario)
+}
+
+async fn remote_project_trust_scenario() -> Result<()> {
     let temp_dir = tempfile::tempdir()?;
     let codex_home = temp_dir.path().join("codex-home");
     let project_root = temp_dir
@@ -208,6 +365,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
         .expect_err("an untrusted repository must not be overridden by its subdirectory");
     assert!(error.to_string().contains("explicitly untrusted project"));
 
+    std::fs::write(project_root.join("AGENTS.md"), "Project instructions.")?;
     assert_eq!(
         read_trust(&canonical_project_cwd, ProjectTrustHost::Local).await?,
         Some(RemoteProjectTrust {
@@ -260,7 +418,14 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
         );
     }
     std::fs::remove_dir_all(project_root.join(".git"))?;
-    write_config_batch(app_server.request_handle(), vec![untrusted_projects]).await?;
+    write_config_batch(
+        app_server.request_handle(),
+        vec![
+            untrusted_projects,
+            replace_config_value("project_root_markers", serde_json::json!([])),
+        ],
+    )
+    .await?;
     for marked_root in [false, true] {
         if marked_root {
             std::fs::write(project_root.join(".project-root"), "")?;
@@ -292,6 +457,7 @@ async fn remote_project_trust_guards_thread_start_and_preserves_repository_decis
     )
     .await?;
     std::fs::write(project_cwd.join(".git"), "gitdir: ../separate-git-dir\n")?;
+    std::fs::write(project_cwd.join("AGENTS.md"), "Local instructions.")?;
     assert!(
         read_trust(&canonical_project_cwd, ProjectTrustHost::Local)
             .await?

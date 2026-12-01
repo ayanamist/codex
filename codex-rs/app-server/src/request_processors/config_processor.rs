@@ -53,6 +53,7 @@ use codex_config::MatcherGroup as CoreMatcherGroup;
 use codex_config::ResidencyRequirement as CoreResidencyRequirement;
 use codex_config::SandboxModeRequirement as CoreSandboxModeRequirement;
 use codex_core::ThreadManager;
+use codex_core::config::Config;
 use codex_features::Feature;
 use codex_features::canonical_feature_for_key;
 use codex_features::feature_for_key;
@@ -60,6 +61,7 @@ use codex_model_provider::create_model_provider;
 use codex_plugin::PluginId;
 use codex_protocol::config_types::ForcedLoginMethod;
 use codex_protocol::config_types::WebSearchMode;
+use codex_skills_extension::HostSkillsLoadInput;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -128,6 +130,10 @@ impl ConfigRequestProcessor {
         let mut response =
             ConfigManager::config_read_response(&config.config_layer_stack, params.include_layers)
                 .map_err(map_error)?;
+        if params.include_layers && params.cwd.is_some() {
+            response.has_project_trust_inputs =
+                Some(Box::pin(self.has_project_trust_inputs(&config)).await);
+        }
         for feature_key in SUPPORTED_EXPERIMENTAL_FEATURE_ENABLEMENT {
             let Some(feature) = feature_for_key(feature_key) else {
                 continue;
@@ -148,6 +154,25 @@ impl ConfigRequestProcessor {
             }
         }
         Ok(response)
+    }
+
+    async fn has_project_trust_inputs(&self, config: &Config) -> bool {
+        config.has_project_trust_inputs().await
+            || !config.active_project.is_trusted()
+                && config.include_skill_instructions
+                && !config.features.enabled(Feature::SkipHostSkillDiscovery)
+                && self
+                    .thread_manager
+                    .skills_service()
+                    .has_repository_skills(
+                        &HostSkillsLoadInput::new(
+                            config.cwd.clone(),
+                            /*effective_skill_roots*/ Vec::new(),
+                            config.config_layer_stack.clone(),
+                        )
+                        .with_project_config(config.active_project.clone()),
+                    )
+                    .await
     }
 
     pub(crate) async fn config_requirements_read(

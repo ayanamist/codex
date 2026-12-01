@@ -395,7 +395,7 @@ fn app_text_range(range: &CoreTextRange) -> AppTextRange {
     }
 }
 
-fn project_config_warning(config: &Config) -> Option<ConfigWarningNotification> {
+async fn project_config_warning(config: &Config) -> Option<ConfigWarningNotification> {
     let mut disabled_folders = Vec::new();
 
     for layer in config.config_layer_stack.all_layers_low_to_high() {
@@ -405,6 +405,9 @@ fn project_config_warning(config: &Config) -> Option<ConfigWarningNotification> 
         let Some(disabled_reason) = &layer.disabled_reason else {
             continue;
         };
+        if !config.project_layer_needs_trust(layer).await {
+            continue;
+        }
         disabled_folders.push((
             dot_codex_folder.as_path().display().to_string(),
             disabled_reason.clone(),
@@ -700,7 +703,7 @@ pub async fn run_main_with_transport_options(
         config_warnings.push(exec_policy_config_warning(&err));
     }
 
-    if let Some(warning) = project_config_warning(&config) {
+    if let Some(warning) = project_config_warning(&config).await {
         config_warnings.push(warning);
     }
     for warning in &config.startup_warnings {

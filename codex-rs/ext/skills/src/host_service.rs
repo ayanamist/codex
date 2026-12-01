@@ -19,6 +19,7 @@ use codex_exec_server::LOCAL_FS;
 use codex_protocol::protocol::Product;
 use codex_protocol::protocol::SkillScope;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_path_uri::PathUri;
 use codex_utils_plugins::PluginIdentity;
 use codex_utils_plugins::PluginSkillRoot;
 use tokio::sync::OnceCell;
@@ -192,6 +193,44 @@ impl HostSkillsRequest<'_> {
 }
 
 impl HostSkillsService {
+    /// Checks the local repository roots for a skill eligible for the model catalog.
+    pub async fn has_repository_skills(&self, input: &HostSkillsLoadInput) -> bool {
+        !self.repository_skill_sources(input).await.is_empty()
+    }
+
+    /// The files behind enabled repository skills that are eligible for the model catalog.
+    pub async fn repository_skill_sources(&self, input: &HostSkillsLoadInput) -> Vec<PathUri> {
+        let local = FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS);
+        let roots = resolve_skill_roots(
+            Some(&local),
+            &local,
+            &input.config_layer_stack,
+            &input.cwd,
+            Some(&local),
+            /*plugin_skill_roots*/ Vec::new(),
+            /*extra_skill_roots*/ Vec::new(),
+            /*empty_remote_roots*/ None,
+        )
+        .await
+        .into_iter()
+        .filter(|root| root.scope == SkillScope::Repo)
+        .collect();
+        let outcome = self
+            .build_skill_outcome(
+                input,
+                roots,
+                &input.config_rules(),
+                /*request_root_snapshots*/ None,
+            )
+            .await;
+        outcome
+            .skills
+            .iter()
+            .filter(|skill| skill.allows_implicit_invocation() && outcome.is_skill_enabled(skill))
+            .map(|skill| skill.path_to_skills_md.clone())
+            .collect()
+    }
+
     pub fn new(codex_home: AbsolutePathBuf, bundled_skills_enabled: bool) -> Self {
         Self::new_with_restriction_product(codex_home, bundled_skills_enabled, Some(Product::Codex))
     }

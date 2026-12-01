@@ -2060,6 +2060,22 @@ async fn discover_project_layers(
     })
 }
 
+/// Checks whether the project declares MCP servers without enabling its configuration.
+pub async fn has_project_mcp_servers(
+    fs: &dyn ExecutorFileSystem,
+    dir: &AbsolutePathBuf,
+) -> io::Result<bool> {
+    let path = PathUri::from_abs_path(&dir.join(crate::project_mcp::FILE_NAME));
+    match fs
+        .read_file_text(&path, Default::default(), /*sandbox*/ None)
+        .await
+    {
+        Ok(contents) => Ok(crate::project_mcp::declares_servers(&contents)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
 /// For linked worktrees, preserve ordinary worktree-local project config while
 /// replacing only hook declarations with the matching root-checkout layer.
 async fn merge_root_checkout_project_hooks(

@@ -57,6 +57,29 @@ const PROJECT_DOC_BUDGET_GUIDANCE: &str = "Trim your project instructions to fit
 // transport when independent startup discovery runs concurrently.
 const MAX_CONCURRENT_ANCESTOR_PROBES: usize = 256;
 
+/// Checks whether the app-server workspace would supply project instructions.
+pub(crate) async fn has_project_instructions(config: &Config) -> io::Result<bool> {
+    Ok(local_project_instructions(config).await?.is_some())
+}
+
+pub(crate) async fn local_project_instructions(
+    config: &Config,
+) -> io::Result<Option<LoadedAgentsMd>> {
+    if config.project_doc_max_bytes == 0 {
+        return Ok(None);
+    }
+    read_agents_md(
+        config,
+        codex_exec_server::LOCAL_FS.as_ref(),
+        codex_exec_server::LOCAL_ENVIRONMENT_ID,
+        &PathUri::from_abs_path(&config.cwd),
+        config.project_doc_max_bytes,
+        /*sandbox*/ None,
+        &mut Vec::new(),
+    )
+    .await
+}
+
 /// Loads repository instructions across the selected environments.
 pub(crate) async fn load_project_instructions(
     config: &Config,

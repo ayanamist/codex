@@ -66,7 +66,7 @@ pub(super) fn skill_load_warning_messages(errors: &[SkillErrorInfo]) -> Vec<Stri
     messages
 }
 
-pub(super) fn project_config_warning(config: &Config) -> Option<String> {
+pub(super) async fn project_config_warning(config: &Config) -> Option<String> {
     let mut disabled_folders = Vec::new();
 
     for layer in config.config_layer_stack.all_layers_low_to_high() {
@@ -76,6 +76,9 @@ pub(super) fn project_config_warning(config: &Config) -> Option<String> {
         let Some(disabled_reason) = &layer.disabled_reason else {
             continue;
         };
+        if !config.project_layer_needs_trust(layer).await {
+            continue;
+        }
         disabled_folders.push((
             dot_codex_folder.as_path().display().to_string(),
             disabled_reason.clone(),

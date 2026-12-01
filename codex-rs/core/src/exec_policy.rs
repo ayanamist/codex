@@ -772,6 +772,40 @@ async fn policy_files(stack: &ConfigLayerStack) -> Result<Vec<PathBuf>, ExecPoli
     Ok(policy_paths)
 }
 
+pub(crate) async fn has_project_policy_files(config_folder: &AbsolutePathBuf) -> bool {
+    let Ok(paths) = collect_policy_files(config_folder.join(RULES_DIR_NAME)).await else {
+        return true;
+    };
+    for path in paths {
+        if project_rule_file_has_content(&path).await {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) async fn project_policy_sources(config_folder: &AbsolutePathBuf) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    if let Ok(paths) = collect_policy_files(config_folder.join(RULES_DIR_NAME)).await {
+        for path in paths {
+            if project_rule_file_has_content(&path).await {
+                sources.push(path);
+            }
+        }
+    }
+    sources
+}
+
+async fn project_rule_file_has_content(path: &Path) -> bool {
+    match fs::read_to_string(path).await {
+        Ok(contents) => contents
+            .lines()
+            .map(str::trim)
+            .any(|line| !line.is_empty() && !line.starts_with('#')),
+        Err(err) => err.kind() != ErrorKind::NotFound,
+    }
+}
+
 pub async fn load_exec_policy(config_stack: &ConfigLayerStack) -> Result<Policy, ExecPolicyError> {
     let policy_paths = policy_files(config_stack).await?;
     tracing::trace!(

@@ -7,6 +7,7 @@ use crate::app_event::TranscriptExportDestination;
 use crate::bottom_pane::BottomPaneView;
 use crate::statusline_metrics::tests::Collector;
 use crate::test_support::boxed_future;
+use crate::test_support::run_embedded_tui_scenario;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_parented_rollout_with_source;
 use app_test_support::create_fake_rollout;
@@ -5852,25 +5853,6 @@ fn changing_directory_preserves_project_trust_permissions_history_and_hooks() ->
     run_embedded_tui_scenario("tui-change-directory", change_directory_scenario)
 }
 
-fn run_embedded_tui_scenario(
-    name: &str,
-    scenario: impl AsyncFnOnce() -> Result<()> + Send + 'static,
-) -> Result<()> {
-    // The TUI and embedded app-server load full configurations on the same test thread.
-    const TEST_STACK_SIZE_BYTES: usize = 16 * 1024 * 1024;
-    std::thread::Builder::new()
-        .name(name.to_owned())
-        .stack_size(TEST_STACK_SIZE_BYTES)
-        .spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(boxed_future!(scenario()))
-        })?
-        .join()
-        .expect("embedded TUI test thread panicked")
-}
-
 async fn change_directory_scenario() -> Result<()> {
     use codex_protocol::config_types::TrustLevel as T;
     use serde_json::json;
@@ -5900,7 +5882,11 @@ async fn change_directory_scenario() -> Result<()> {
     let requirements = codex_home.path().join("requirements.toml");
     let rules = "allowed_approval_policies=[\"untrusted\"]\nallowed_sandbox_modes=[\"read-only\"]";
     fs::write(&requirements, rules)?;
-    fs::create_dir_all(unknown.join(".codex"))?;
+    fs::write(unknown.join("AGENTS.md"), "Project instructions.")?;
+    fs::write(
+        untrusted.join(".codex/config.toml"),
+        "developer_instructions = 'Restricted project instructions.'",
+    )?;
     for dir in [&trusted, &untrusted, &mismatch, &failed] {
         let trust = [T::Trusted, T::Untrusted][usize::from(dir == &untrusted)];
         crate::legacy_core::config::set_project_trust_level(codex_home.path(), dir, trust)

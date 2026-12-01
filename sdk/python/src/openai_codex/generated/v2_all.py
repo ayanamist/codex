@@ -12154,6 +12154,13 @@ class ConfigReadResponse(BaseModel):
         populate_by_name=True,
     )
     config: Config
+    has_project_trust_inputs: Annotated[
+        bool | None,
+        Field(
+            alias="hasProjectTrustInputs",
+            description="Whether the requested cwd has project inputs to review before granting trust.",
+        ),
+    ] = None
     layers: list[ConfigLayer] | None = None
     origins: dict[str, ConfigLayerMetadata]
 

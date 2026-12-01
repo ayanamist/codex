@@ -12,6 +12,7 @@ pub(crate) use provider_setup::FieldDisplay;
 pub(crate) use provider_setup::ProviderInput;
 pub(crate) use provider_setup::move_provider_field;
 mod trust_directory;
+mod trust_files;
 pub(crate) use auth::mark_url_hyperlink;
 pub(crate) use onboarding_screen::DirectoryTrustOptions;
 pub(crate) use trust_directory::TrustCancelAction;

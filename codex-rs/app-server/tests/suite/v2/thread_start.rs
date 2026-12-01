@@ -1866,6 +1866,11 @@ async fn thread_start_with_nested_git_cwd_respects_effective_permissions_for_pro
     std::fs::write(repo_root.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
     let nested = repo_root.path().join("nested/project");
     std::fs::create_dir_all(nested.join(".git"))?;
+    std::fs::create_dir(nested.join(".codex"))?;
+    std::fs::write(
+        nested.join(".codex/config.toml"),
+        "model_reasoning_effort = 'high'\n",
+    )?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
@@ -1905,7 +1910,8 @@ async fn thread_start_with_nested_git_cwd_respects_effective_permissions_for_pro
 }
 
 #[tokio::test]
-async fn thread_start_projectless_does_not_preapprove_later_project_config() -> Result<()> {
+async fn thread_start_without_project_inputs_does_not_preapprove_later_project_config() -> Result<()>
+{
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
     create_config_toml_without_approval_policy(codex_home.path(), &server.uri())?;
@@ -1932,6 +1938,16 @@ async fn thread_start_projectless_does_not_preapprove_later_project_config() -> 
 
     let project_config_dir = workspace.path().join(".codex");
     std::fs::create_dir(&project_config_dir)?;
+    std::fs::create_dir(workspace.path().join(".git"))?;
+    std::fs::write(workspace.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
+    mcp.start_thread(ThreadStartParams {
+        cwd: Some(workspace.path().display().to_string()),
+        sandbox: Some(SandboxMode::DangerFullAccess),
+        ..Default::default()
+    })
+    .await?;
+    assert_eq!(std::fs::read_to_string(&config_path)?, config_before);
+
     std::fs::write(
         project_config_dir.join("config.toml"),
         "model_reasoning_effort = \"high\"\n",

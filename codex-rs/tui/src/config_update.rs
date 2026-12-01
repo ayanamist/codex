@@ -250,6 +250,10 @@ pub(crate) async fn read_remote_project_trust(
         })
         .await
         .wrap_err("config/read failed while checking remote project trust")?;
+    let has_project_trust_inputs = response["hasProjectTrustInputs"].as_bool();
+    if host == ProjectTrustHost::Local && has_project_trust_inputs == Some(false) {
+        return Ok(None);
+    }
     let project_layers = response
         .get("layers")
         .and_then(JsonValue::as_array)
@@ -290,7 +294,10 @@ pub(crate) async fn read_remote_project_trust(
             })
     };
     let mut projectless = false;
-    let local_roots = if host == ProjectTrustHost::Local && project_layers.is_empty() {
+    let local_roots = if host == ProjectTrustHost::Local
+        && (project_layers.is_empty()
+            || has_project_trust_inputs == Some(true) && disabled_project.is_none())
+    {
         let cwd = AbsolutePathBuf::from_absolute_path(&cwd)?;
         let markers = serde_json::from_value::<Option<Vec<String>>>(
             response["config"]["project_root_markers"].clone(),
@@ -298,7 +305,10 @@ pub(crate) async fn read_remote_project_trust(
         .unwrap_or_else(default_project_root_markers);
         let project_root = discover_project_root(LOCAL_FS.as_ref(), &cwd, &markers).await?;
         let git_root = resolve_root_git_project_for_trust(LOCAL_FS.as_ref(), &cwd).await;
-        projectless = project_root.is_none()
+        // Older servers leave content discovery to the previous marker-based check.
+        projectless = has_project_trust_inputs.is_none()
+            && project_layers.is_empty()
+            && project_root.is_none()
             && discover_project_root(LOCAL_FS.as_ref(), &cwd, &default_project_root_markers())
                 .await?
                 .is_none();
@@ -369,6 +379,7 @@ pub(crate) async fn read_remote_project_trust(
         && (trust_level == Some(TrustLevel::Trusted)
             || trust_level.is_none() && projectless
             || (trust_level.is_none()
+                && has_project_trust_inputs.is_none()
                 && disabled_project.is_none()
                 && project_layers
                     .iter()
@@ -391,6 +402,10 @@ pub(crate) async fn read_remote_project_trust(
         return Err(color_eyre::eyre::eyre!(
             "remote project directory is inside an explicitly untrusted project; pass the repository root explicitly with --cd"
         ));
+    }
+
+    if has_project_trust_inputs == Some(false) {
+        return Ok(None);
     }
 
     Ok(Some(RemoteProjectTrust {

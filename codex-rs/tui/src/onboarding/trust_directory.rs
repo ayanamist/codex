@@ -30,6 +30,7 @@ use super::onboarding_screen::StepState;
 pub(crate) struct TrustDirectoryWidget {
     pub restricted: bool,
     pub existing_task: bool,
+    pub(super) files: super::trust_files::TrustFiles,
     pub cancel: TrustCancelAction,
     pub cwd: PathBuf,
     pub trust_target: PathBuf,
@@ -49,12 +50,16 @@ pub(crate) enum TrustCancelAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrustDirectorySelection {
+    File(usize),
     Trust,
     Quit,
 }
 
 impl WidgetRef for &TrustDirectoryWidget {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        if self.files.render(self, area, buf) {
+            return;
+        }
         // Measure the mandatory content before giving any rows to variable-length paths.
         let mut children = vec![(
             0,
@@ -88,14 +93,7 @@ impl WidgetRef for &TrustDirectoryWidget {
                 },
                 TrustDirectorySelection::Trust,
             ),
-            (
-                match self.cancel {
-                    TrustCancelAction::Quit => "Quit",
-                    TrustCancelAction::AgentsOverview => "Back to Agent Command Center",
-                    TrustCancelAction::CurrentTask => "Keep current directory",
-                },
-                TrustDirectorySelection::Quit,
-            ),
+            (self.cancel_label(), TrustDirectorySelection::Quit),
         ];
 
         for (idx, (text, selection)) in options.iter().enumerate() {
@@ -211,14 +209,17 @@ impl WidgetRef for &TrustDirectoryWidget {
 
 impl KeyboardHandler for TrustDirectoryWidget {
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        if self.files.handle_preview_key(key_event) {
+            return;
+        }
         if key_event.kind != KeyEventKind::Press {
             return;
         }
 
         if keys::MOVE_UP.is_pressed(key_event) {
-            self.highlighted = TrustDirectorySelection::Trust;
+            self.move_selection(-1);
         } else if keys::MOVE_DOWN.is_pressed(key_event) {
-            self.highlighted = TrustDirectorySelection::Quit;
+            self.move_selection(1);
         } else if keys::SELECT_FIRST.is_pressed(key_event) {
             // A terminal response fragment can start with `1`; trust always requires an explicit
             // Enter confirmation after the directory prompt is visible.
@@ -230,6 +231,7 @@ impl KeyboardHandler for TrustDirectoryWidget {
             self.handle_quit();
         } else if keys::CONFIRM.is_pressed(key_event) {
             match self.highlighted {
+                TrustDirectorySelection::File(index) => self.files.request_preview(index),
                 TrustDirectorySelection::Trust => self.handle_trust(),
                 TrustDirectorySelection::Quit => self.handle_quit(),
             }
@@ -248,6 +250,29 @@ impl StepStateProvider for TrustDirectoryWidget {
 }
 
 impl TrustDirectoryWidget {
+    fn move_selection(&mut self, offset: isize) {
+        let file_count = self.files.entries.len();
+        let index = match self.highlighted {
+            TrustDirectorySelection::File(index) => index,
+            TrustDirectorySelection::Trust => file_count,
+            TrustDirectorySelection::Quit => file_count + 1,
+        };
+        let next = index.saturating_add_signed(offset);
+        self.highlighted = match next.cmp(&file_count) {
+            std::cmp::Ordering::Less => TrustDirectorySelection::File(next),
+            std::cmp::Ordering::Equal => TrustDirectorySelection::Trust,
+            std::cmp::Ordering::Greater => TrustDirectorySelection::Quit,
+        };
+    }
+
+    pub(super) fn cancel_label(&self) -> &'static str {
+        match self.cancel {
+            TrustCancelAction::Quit => "Quit",
+            TrustCancelAction::AgentsOverview => "Back to Agent Command Center",
+            TrustCancelAction::CurrentTask => "Keep current directory",
+        }
+    }
+
     fn handle_trust(&mut self) {
         self.highlighted = TrustDirectorySelection::Trust;
         self.error = None;
@@ -281,6 +306,7 @@ mod tests {
         TrustDirectoryWidget {
             restricted: false,
             existing_task: false,
+            files: Default::default(),
             cancel: TrustCancelAction::Quit,
             cwd: PathBuf::from("/workspace/project"),
             trust_target: PathBuf::from("/workspace/project"),
@@ -292,11 +318,74 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn grouped_files_can_be_selected_and_previewed_before_trusting() -> std::io::Result<()> {
+        use crate::legacy_core::config::ProjectTrustFile;
+        use crate::legacy_core::config::ProjectTrustFileKind;
+
+        let temp = tempfile::tempdir()?;
+        let instructions = temp.path().join("AGENTS.md");
+        let hook = temp.path().join("hooks.json");
+        tokio::fs::write(&instructions, "Repository instructions.").await?;
+        tokio::fs::write(&hook, "Hook preview.").await?;
+        let mut widget = widget(None);
+        widget.cwd = temp.path().to_path_buf();
+        widget.trust_target = widget.cwd.clone();
+        widget.files.entries = vec![
+            ProjectTrustFile {
+                kind: ProjectTrustFileKind::Instructions,
+                path: instructions,
+            },
+            ProjectTrustFile {
+                kind: ProjectTrustFileKind::Hook,
+                path: hook,
+            },
+        ];
+        widget.highlighted = TrustDirectorySelection::File(0);
+        let render_size = |widget: &TrustDirectoryWidget, width, height| {
+            let mut terminal = Terminal::new(VT100Backend::new(width, height)).expect("terminal");
+            terminal
+                .draw(|f| widget.render_ref(f.area(), f.buffer_mut()))
+                .expect("draw");
+            terminal.backend().to_string()
+        };
+        let render = |widget: &TrustDirectoryWidget| render_size(widget, 80, 18);
+
+        let original = render(&widget);
+        assert!(original.contains("Project instructions"));
+        assert!(original.contains("Hooks"));
+        assert!(original.contains("› AGENTS.md"));
+        assert!(original.contains("Trust and continue"));
+
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        widget.handle_key_event(key(KeyCode::Down));
+        assert_eq!(widget.highlighted, TrustDirectorySelection::File(1));
+        let compact = render_size(&widget, 42, 8);
+        assert!(compact.contains("› hooks.json"));
+        assert!(compact.contains("Trust and continue"));
+        widget.handle_key_event(key(KeyCode::Enter));
+        widget.files.open_pending().await;
+        assert!(render(&widget).contains("Hook preview."));
+        assert_eq!(widget.selection, None);
+
+        widget.handle_key_event(key(KeyCode::Esc));
+        assert!(render(&widget).contains("› hooks.json"));
+        widget.handle_key_event(key(KeyCode::Up));
+        assert_eq!(widget.highlighted, TrustDirectorySelection::File(0));
+        widget.handle_key_event(key(KeyCode::Down));
+        widget.handle_key_event(key(KeyCode::Down));
+        assert_eq!(widget.highlighted, TrustDirectorySelection::Trust);
+        widget.handle_key_event(key(KeyCode::Enter));
+        assert_eq!(widget.selection, Some(TrustDirectorySelection::Trust));
+        Ok(())
+    }
+
     #[test]
     fn release_event_does_not_change_selection() {
         let mut widget = TrustDirectoryWidget {
             restricted: false,
             existing_task: false,
+            files: Default::default(),
             cancel: TrustCancelAction::Quit,
             cwd: PathBuf::from("."),
             trust_target: PathBuf::from("."),
@@ -375,6 +464,7 @@ mod tests {
         let widget = TrustDirectoryWidget {
             restricted: false,
             existing_task: false,
+            files: Default::default(),
             cancel: TrustCancelAction::AgentsOverview,
             cwd: PathBuf::from("/srv/remote/project/nested"),
             trust_target: PathBuf::from("/srv/remote/project"),
@@ -404,6 +494,7 @@ mod tests {
             let widget = TrustDirectoryWidget {
                 restricted: true,
                 existing_task,
+                files: Default::default(),
                 cancel: TrustCancelAction::AgentsOverview,
                 ..widget(/*error*/ None)
             };

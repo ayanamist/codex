@@ -200,6 +200,7 @@ impl ConfigManager {
                     .map(|layer| config_layer_to_api(layer.as_layer()))
                     .collect()
             }),
+            has_project_trust_inputs: None,
         };
 
         // Redact exporter credentials from both the effective config and any

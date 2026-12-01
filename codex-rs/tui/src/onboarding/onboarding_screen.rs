@@ -221,6 +221,7 @@ impl OnboardingScreen {
             steps.push(Step::TrustDirectory(TrustDirectoryWidget {
                 restricted: false,
                 existing_task: false,
+                files: Default::default(),
                 cancel: super::trust_directory::TrustCancelAction::Quit,
                 cwd,
                 trust_target,
@@ -760,6 +761,11 @@ async fn run_onboarding_screen_inner(
                                 tui.frame_requester().schedule_frame();
                             } else {
                                 onboarding_screen.handle_key_event(key_event);
+                                if let Some(Step::TrustDirectory(widget)) =
+                                    onboarding_screen.current_steps_mut().into_iter().last()
+                                {
+                                    widget.files.open_pending().await;
+                                }
                             }
                             if !directory_trust_persisted {
                                 directory_trust_persisted = persist_selected_trust(
@@ -1067,6 +1073,7 @@ mod tests {
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
                 restricted: false,
                 existing_task: false,
+                files: Default::default(),
                 cancel: super::super::trust_directory::TrustCancelAction::Quit,
                 cwd: PathBuf::from("/workspace/project"),
                 trust_target: PathBuf::from("/workspace/project"),
@@ -1134,6 +1141,7 @@ mod tests {
                 steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
                     restricted: true,
                     existing_task: false,
+                    files: Default::default(),
                     cancel: super::super::trust_directory::TrustCancelAction::AgentsOverview,
                     cwd: PathBuf::from("/workspace/project"),
                     trust_target: PathBuf::from("/workspace/project"),
@@ -1165,6 +1173,7 @@ mod tests {
             steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
                 restricted: false,
                 existing_task: false,
+                files: Default::default(),
                 cancel: super::super::trust_directory::TrustCancelAction::Quit,
                 cwd: PathBuf::from("/workspace/project"),
                 trust_target: PathBuf::from("/workspace/project"),
