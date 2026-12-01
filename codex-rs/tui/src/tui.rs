@@ -1114,8 +1114,8 @@ impl Tui {
         output
     }
 
-    /// Emit a desktop notification now if the terminal is unfocused.
-    /// Returns true if a notification was posted.
+    /// Request a desktop notification when the configured focus condition allows it.
+    /// Returns true if the backend accepted the request.
     pub fn notify(&mut self, message: impl AsRef<str>) -> bool {
         let terminal_focused = self.is_terminal_focused();
         if !should_emit_notification(self.notification_condition, terminal_focused) {
@@ -1126,11 +1126,10 @@ impl Tui {
             return false;
         };
 
-        let message = message.as_ref().to_string();
-        match backend.notify(&message) {
-            Ok(()) => true,
+        match backend.notify(message.as_ref()) {
+            Ok(accepted) => accepted,
             Err(err) => {
-                let method = backend.method();
+                let method = backend.method_name();
                 tracing::warn!(
                     error = %err,
                     method = %method,

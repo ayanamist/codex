@@ -1,4 +1,5 @@
 mod bel;
+mod native;
 mod osc;
 
 use std::io;
@@ -8,6 +9,7 @@ use codex_config::types::NotificationMethod;
 use codex_terminal_detection::TerminalInfo;
 use codex_terminal_detection::TerminalName;
 use codex_terminal_detection::terminal_info;
+use native::NativeBackend;
 use osc::OscBackend;
 use osc::OscProtocol;
 
@@ -15,13 +17,17 @@ use osc::OscProtocol;
 pub enum DesktopNotificationBackend {
     Osc(OscBackend),
     Bel(BelBackend),
+    Native(NativeBackend),
 }
 
 impl DesktopNotificationBackend {
     pub fn for_method(method: NotificationMethod) -> Self {
         match method {
             NotificationMethod::Auto => {
-                if supports_osc9(&terminal_info()) {
+                let terminal = terminal_info();
+                if let Some(backend) = NativeBackend::detect(terminal.name) {
+                    Self::Native(backend)
+                } else if supports_osc9(&terminal) {
                     Self::Osc(OscBackend::new(OscProtocol::Osc9))
                 } else {
                     Self::Bel(BelBackend)
@@ -33,20 +39,22 @@ impl DesktopNotificationBackend {
         }
     }
 
-    pub fn method(&self) -> NotificationMethod {
+    pub fn method_name(&self) -> &'static str {
         match self {
-            DesktopNotificationBackend::Osc(backend) => match backend.protocol {
-                OscProtocol::Osc9 => NotificationMethod::Osc9,
-                OscProtocol::Osc777 => NotificationMethod::Osc777,
+            Self::Osc(backend) => match backend.protocol {
+                OscProtocol::Osc9 => "osc9",
+                OscProtocol::Osc777 => "osc777",
             },
-            DesktopNotificationBackend::Bel(_) => NotificationMethod::Bel,
+            Self::Bel(_) => "bel",
+            Self::Native(_) => "native",
         }
     }
 
-    pub fn notify(&mut self, message: &str) -> io::Result<()> {
+    pub fn notify(&mut self, message: &str) -> io::Result<bool> {
         match self {
-            DesktopNotificationBackend::Osc(backend) => backend.notify(message),
-            DesktopNotificationBackend::Bel(backend) => backend.notify(message),
+            Self::Osc(backend) => backend.notify(message).map(|()| true),
+            Self::Bel(backend) => backend.notify(message).map(|()| true),
+            Self::Native(backend) => backend.notify(message),
         }
     }
 }
@@ -94,7 +102,7 @@ mod tests {
             NotificationMethod::Osc777,
             NotificationMethod::Bel,
         ] {
-            assert_eq!(detect_backend(method).method(), method);
+            assert_eq!(detect_backend(method).method_name(), method.to_string());
         }
     }
 

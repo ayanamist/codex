@@ -119,6 +119,7 @@ fn system_directories(scope: ExecutableScope) -> Vec<PathBuf> {
             root.join("Git/cmd"),
             root.join("Git/mingw64/bin"),
             root.join("Git/usr/bin"),
+            root.join("WindowsPowerShell/v1.0"),
             root,
         ]
     });

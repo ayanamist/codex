@@ -4,11 +4,15 @@
 pub fn is_wsl() -> bool {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WSL_DISTRO_NAME").is_some() {
+        if std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some()
+        {
             return true;
         }
         match std::fs::read_to_string("/proc/version") {
-            Ok(version) => version.to_lowercase().contains("microsoft"),
+            Ok(version) => {
+                let version = version.to_ascii_lowercase();
+                version.contains("microsoft") || version.contains("wsl")
+            }
             Err(_) => false,
         }
     }
