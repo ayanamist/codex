@@ -79,3 +79,61 @@ fn source_wrapping_clips_a_cursor_sentinel_at_the_input_boundary() {
 
     assert!(lines_with_sources_eq(&actual, &[expected]));
 }
+
+#[cfg(unix)]
+#[test]
+fn zed_file_links_separate_terminal_navigation_from_editor_handoff() {
+    let location = Some(SourceLocation {
+        line: 42,
+        column: 3,
+    });
+    let path = "/repo/中文 Guide #1.md";
+    let link = TerminalHyperlink::document(
+        0..4,
+        FileLink {
+            path: path.to_string(),
+            location,
+        },
+    );
+    let terminal = editor_file_url(terminal_editor_scheme("zed", true), path, location).unwrap();
+    assert_eq!(
+        terminal,
+        "file:///repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3"
+    );
+    assert_eq!(
+        link.interaction_destination_from_terminal(terminal),
+        "zed://file/repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3"
+    );
+    let terminal = editor_file_url("vscode", path, location).unwrap();
+    assert_eq!(
+        link.interaction_destination_from_terminal(terminal.clone()),
+        terminal
+    );
+    assert_eq!(
+        editor_file_url(terminal_editor_scheme("zed", true), "/repo/main.rs", None).as_deref(),
+        Some("file:///repo/main.rs")
+    );
+}
+
+#[test]
+fn trusted_file_interactions_keep_their_original_handler() {
+    let url = Url::from_file_path(std::env::temp_dir().join("viewer.html")).unwrap();
+    let mut link = TerminalHyperlink::web(0..4, "https://codex.invalid/viewer".to_string());
+    link.retarget_to_trusted_file(&url);
+    let terminal = link.terminal_destination().unwrap();
+    assert_eq!(
+        link.interaction_destination_from_terminal(terminal.clone()),
+        terminal
+    );
+    assert_eq!(
+        link.reader_destination(false),
+        Some(ReaderLink::External(terminal))
+    );
+}
+
+#[test]
+fn native_file_urls_require_a_zed_terminal_and_opener() {
+    assert_eq!(terminal_editor_scheme("zed", true), "file");
+    assert_eq!(terminal_editor_scheme("zed", false), "zed");
+    assert_eq!(terminal_editor_scheme("vscode", true), "vscode");
+}

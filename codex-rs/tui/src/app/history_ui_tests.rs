@@ -99,3 +99,40 @@ async fn owned_clear_resets_navigation_and_retains_one_fresh_header() -> Result<
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn zed_file_command_uses_cli_with_decoded_path_and_location() {
+    for (url, path) in [
+        (
+            "zed://file/home/user/Guide%20%231.md:42:3",
+            "/home/user/Guide #1.md:42:3",
+        ),
+        ("zed://file/home/user/main.rs", "/home/user/main.rs"),
+        (
+            "zed://file/home/user/%E4%B8%AD%E6%96%87.rs:7:1",
+            "/home/user/中文.rs:7:1",
+        ),
+    ] {
+        let command = editor_file_command(url).unwrap();
+        let command = command.as_std();
+        assert_eq!(command.get_program(), "zed");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new(path)]
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn other_editor_file_commands_keep_system_uri_handler() {
+    let url = "vscode://file/home/user/main.rs:42:3";
+    let command = editor_file_command(url).unwrap();
+    let command = command.as_std();
+    assert_eq!(command.get_program(), "xdg-open");
+    assert_eq!(
+        command.get_args().collect::<Vec<_>>(),
+        vec![std::ffi::OsStr::new(url)]
+    );
+}

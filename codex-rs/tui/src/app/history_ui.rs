@@ -465,9 +465,23 @@ impl App {
     }
 }
 
-async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
+fn editor_file_command(url: &str) -> std::io::Result<tokio::process::Command> {
+    if let Some(path) = url.strip_prefix("zed://file/") {
+        // Use Zed's CLI rather than the OS URI handler. In WSL the CLI forwards the
+        // distribution and user to Windows Zed; xdg-open may hand the URI to a browser.
+        // Decode only after parsing the URL so spaces, Unicode, and literal '#' survive.
+        let path = url::Url::parse(&format!("file:///{path}"))
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid Zed file URI")
+            })?;
+        let mut command = tokio::process::Command::new("zed");
+        command.arg(path);
+        return Ok(command);
+    }
     #[cfg(target_os = "windows")]
-    let mut command = {
+    let command = {
         let mut command = tokio::process::Command::new("powershell.exe");
         command.arg("-NoProfile").arg("-Command").arg(format!(
             "Start-Process -FilePath {}",
@@ -476,7 +490,7 @@ async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
         command
     };
     #[cfg(not(target_os = "windows"))]
-    let mut command = {
+    let command = {
         let mut command = tokio::process::Command::new(if cfg!(target_os = "macos") {
             "open"
         } else {
@@ -485,7 +499,11 @@ async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
         command.arg(url);
         command
     };
-    let status = command
+    Ok(command)
+}
+
+async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
+    let status = editor_file_command(url)?
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -495,7 +513,7 @@ async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
         Ok(())
     } else {
         Err(std::io::Error::other(format!(
-            "editor URI handler exited with {status}"
+            "editor file opener exited with {status}"
         )))
     }
 }

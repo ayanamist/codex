@@ -46,11 +46,17 @@ const MAX_HYPERLINK_DESTINATION_BYTES: usize = 8 * 1024;
 
 // Only the client process knows which editor owns its terminal.
 static EDITOR_SCHEME: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+static ZED_TERMINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 static LOCAL_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn configure_file_opener(opener: UriBasedFileOpener) {
     let term_program = std::env::var("TERM_PROGRAM").ok();
     EDITOR_SCHEME.get_or_init(|| editor_scheme(opener, term_program.as_deref()));
+    ZED_TERMINAL.get_or_init(|| {
+        term_program
+            .as_deref()
+            .is_some_and(|program| program.eq_ignore_ascii_case("zed"))
+    });
 }
 
 pub(crate) fn set_local_file_links(enabled: bool) {
@@ -79,6 +85,14 @@ fn editor_scheme(opener: UriBasedFileOpener, term_program: Option<&str>) -> Opti
     }
 }
 
+fn terminal_editor_scheme(scheme: &str, zed_terminal: bool) -> &str {
+    if scheme == "zed" && zed_terminal {
+        "file"
+    } else {
+        scheme
+    }
+}
+
 fn editor_file_url(scheme: &str, path: &str, location: Option<SourceLocation>) -> Option<String> {
     if path.starts_with("//") || path.starts_with("\\") || path.chars().any(char::is_control) {
         return None;
@@ -87,7 +101,13 @@ fn editor_file_url(scheme: &str, path: &str, location: Option<SourceLocation>) -
     if file.has_host() {
         return None;
     }
-    let mut url = format!("{scheme}://file{}", file.path());
+    // Zed's terminal treats file:// as a workspace path. A zed:// URL instead goes
+    // through the OS URI handler, which can lose the WSL workspace context.
+    let mut url = if scheme == "file" {
+        file.to_string()
+    } else {
+        format!("{scheme}://file{}", file.path())
+    };
     if let Some(location) = location {
         use std::fmt::Write;
         write!(url, ":{}:{}", location.line, location.column).ok()?;
@@ -305,7 +325,9 @@ impl TerminalHyperlink {
                 location,
             }))
         } else {
-            self.terminal_destination().map(ReaderLink::External)
+            self.terminal_destination().map(|destination| {
+                ReaderLink::External(self.interaction_destination_from_terminal(destination))
+            })
         }
     }
 
@@ -332,6 +354,19 @@ impl TerminalHyperlink {
             return Some(self.destination.clone());
         }
         self.terminal_destination()
+            .map(|destination| self.interaction_destination_from_terminal(destination))
+    }
+
+    fn interaction_destination_from_terminal(&self, destination: String) -> String {
+        // Keep the terminal-facing file URL separate from Codex's editor handoff.
+        // Trusted artifacts (for example an HTML visualization) retain their default handler.
+        if self.is_document()
+            && let Some(path) = destination.strip_prefix("file://")
+        {
+            format!("zed://file{path}")
+        } else {
+            destination
+        }
     }
 
     pub(crate) fn terminal_destination(&self) -> Option<String> {
@@ -343,7 +378,10 @@ impl TerminalHyperlink {
                     return None;
                 }
                 editor_file_url(
-                    EDITOR_SCHEME.get().copied().flatten()?,
+                    terminal_editor_scheme(
+                        EDITOR_SCHEME.get().copied().flatten()?,
+                        ZED_TERMINAL.get().copied().unwrap_or(false),
+                    ),
                     &self.destination,
                     location,
                 )
@@ -1198,8 +1236,12 @@ mod tests {
             column: 3,
         });
         assert_eq!(
-            editor_file_url("zed", "/repo/Guide #1.md", location).as_deref(),
-            Some("zed://file/repo/Guide%20%231.md:42:3"),
+            editor_file_url("file", "/repo/Guide #1.md", location).as_deref(),
+            Some("file:///repo/Guide%20%231.md:42:3"),
+        );
+        assert_eq!(
+            editor_file_url("vscode", "/repo/Guide #1.md", location).as_deref(),
+            Some("vscode://file/repo/Guide%20%231.md:42:3"),
         );
         assert_eq!(editor_file_url("zed", "relative.md", location), None);
         assert_eq!(
