@@ -56,4 +56,4 @@ cargo test --offline --manifest-path codex-rs/Cargo.toml -p codex-linux-sandbox 
 真实 helper 集成验证需要可用的 bundled 或系统 bubblewrap。
 外层沙箱若重映射 app-server socket 目录所有者，可能先触发其独立的权限校验；
 嵌套 root fixture 缺少可用 bwrap 时也无法到达预期断言。
-这些环境前提需与实现结果分别判断。本次文档整理未重新运行编译测试。
+这些环境前提需与实现结果分别判断。

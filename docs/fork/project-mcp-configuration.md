@@ -62,5 +62,3 @@ git diff --check
 cargo test --manifest-path codex-rs/Cargo.toml -p codex-config --lib
 cargo test --manifest-path codex-rs/Cargo.toml -p codex-cli --test mcp_list
 ```
-
-以上为复核入口，不表示本次文档整理重新执行了运行时验证。

@@ -13,8 +13,8 @@
 向 `fork-release` 推送代码触发预发布；纯文档推送被路径过滤忽略。
 只修改某个平台的工作流时，不触发另外两个平台；过时提交检查也使用相同的排除规则。
 
-三个工作流从 `codex-rs/rust-toolchain.toml` 读取 Rust 版本。本次上游标签将其更新为
-`1.99.1`。上游 Bazel 发布矩阵和 GCS 缓存仅对 `openai/codex` 的受保护标签启用，
+三个工作流从 `codex-rs/rust-toolchain.toml` 读取 Rust 版本。
+上游 Bazel 发布矩阵和 GCS 缓存仅对 `openai/codex` 的受保护标签启用，
 fork 继续使用 Cargo 构建。可使用 `actionlint .github/workflows/rust-release-{linux,macos,windows}.yml`
 检查三个工作流。
 

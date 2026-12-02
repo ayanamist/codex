@@ -22,14 +22,9 @@
 同一平台串行运行；一个平台失败不会取消其他平台，也不妨碍成功平台保存缓存。
 公共构建、版本和打包步骤的修改必须同步到三个工作流。
 
-`rust-v0.173.0`（`fcff6f6317b59220fa4a928b10c8f75cc706960d`）对上游
-`rust-release.yml` 的修改只涉及 npm tarball 的 libdeflate 重压缩及 artifact
-压缩等级。已核对三个平台工作流：它们只发布原生包，没有 npm artifact 步骤，
-因此无需移植该步骤；三个文件均记录了此适用边界。上游 V8 发布及 canary
-工作流继续保持删除。依据为该 tag 相对共同祖先的工作流差异和当前平台工作流。
-可用 `git diff rust-v0.172.0..rust-v0.173.0 -- .github/workflows/rust-release.yml`
-及 `actionlint .github/workflows/rust-release-{linux,macos,windows}.yml` 复核；
-本机 Linux 构建检查不能证明 macOS、Windows 或 GitHub Actions 发布成功。
+三个工作流只发布原生包，不包含 npm artifact 步骤；上游 npm tarball 的重压缩及
+artifact 压缩配置不适用于这些工作流。fork 不启用上游 V8 发布及 canary 工作流。
+本机 Linux 构建检查不能替代 macOS、Windows 或 GitHub Actions 发布验证。
 
 集成上游时，合并已发布的准确稳定 tag，保留集成分支中的上游源码和 manifest。
 无需手工修改 Cargo 版本或创建 fork tag。推送前审查预期变更；
@@ -169,27 +164,18 @@ macOS 分别保存两个入口的 timing artifact；不再生成 sccache JSON �
 
 ## 构建并发与跨平台编译边界
 
-范围：发布入口的编译并发与编译宿主选择；2026-11-18 对照工作区 `0.170.0`
-及当前三个发布工作流重新核对。关键词：CARGO_BUILD_JOBS、cross compilation、
-cargo-xwin、cargo-zigbuild、OSXCross、Apple SDK、Cargo timings。
-
 三个工作流均设置 `CARGO_BUILD_JOBS=2`，release profile 使用 ThinLTO 和四个
-codegen units。并发调整应同时核对 Git 历史与 Cargo timings：
-`15293e12e1` 为降低 Linux 资源压力，将并发从三降到二，同时增加 swap、磁盘清理和资源报告；
-`4d80cc8387` 将 macOS/Windows 从三降到二，但未记录原因；
-`6376c866fb` 随后拆分 macOS 构建并移除 sccache，改变了构建拓扑和缓存条件。
+codegen units。调整并发时，应结合 Cargo timings、内存和 swap 评估资源压力与构建时长。
 exit 143 本身不能证明 OOM，多项缓解措施同时生效也不能隔离并发数的影响。
 
 CPU 使用率或等待中的 crate 只能提示可能的并行空间，不能证明提高并发安全或更快。
 Cargo jobserver 也协调部分 rustc 代码生成；最终只剩一个编译单元不表示增加 jobs 必然无效，
 该单元的耗时也不能全部归为系统链接。比较必须固定源码、profile、runner 和可比缓存状态，
-并同时记录内存及 swap；当前没有完成不同 jobs 设置的受控性能比较。
+并同时记录内存及 swap。
 
-现有发布工作流仍在各目标原生系统编译。2026-11-14 的跨编译工具资料评估涉及
-Windows MSVC 的 cargo-xwin，以及 macOS 的 cargo-zigbuild/OSXCross；
-这些候选尚未在本仓库完成实际交叉编译或性能验证，不能视为已支持的发布路径。
-macOS 还需要确认 Apple SDK 使用条件、framework 和 deployment target；
-应按实际选定的工具版本重新核对工具链要求。
+发布工作流在各目标原生系统编译，不支持交叉编译发布。
+引入交叉编译需验证工具链、依赖和运行行为；macOS 还需确认 Apple SDK 使用条件、
+framework 和 deployment target。
 
 现有打包契约限定重新编译 CLI/executor 并校验复用 helper 的字节。
 跨编译可行性仍需检查这两个入口的实际传递依赖与 native build scripts，
@@ -202,9 +188,6 @@ macOS 原生 strip/签名和各平台包身份检查仍有独立作用；
 ```sh
 rg -n 'CARGO_BUILD_JOBS|cargo build|codesign|Check the packaged' .github/workflows/rust-release-*.yml
 rg -n '^\[profile.release\]|^lto =|^codegen-units =' codex-rs/Cargo.toml
-git show 15293e12e1 -- .github/workflows/rust-release-linux.yml
-git show 4d80cc8387 -- .github/workflows/rust-release-macos.yml .github/workflows/rust-release-windows.yml
-git show 6376c866fb -- .github/workflows/rust-release-*.yml
 ```
 
 ## 安装器与更新契约
@@ -219,16 +202,12 @@ git show 6376c866fb -- .github/workflows/rust-release-*.yml
 共享校验清单 `codex-package_SHA256SUMS` 必须在所有发布平台固定输出 UTF-8、LF 换行，
 不使用 Windows 文本模式默认的 CRLF。Unix 安装器同时接受 LF 和 CRLF，解析时只移除行尾
 `\r`，仍严格匹配附件名、64 位十六进制摘要并校验下载内容。
-2026-11-16 核对 `rust-v0.169.0-fork.0ff7a389` 的实际附件确认：Windows 发布后清单为 CRLF，
-旧 Unix 安装器会将行尾 `\r` 计入文件名并报找不到摘要。对应回归测试覆盖 Windows 文本模式
-下发布清单的原始字节，以及 Linux/macOS 平台选择时读取 CRLF 清单；平台选择测试使用模拟包，
-不代表已经执行原生 macOS 或 Windows 安装。
 
-`.gitattributes` 中的 `scripts/install/install.sh text eol=lf`（提交 `51c9b2f549`）
-只约束 Git 检出安装脚本的换行，不能约束 Python 在发布时生成的清单。该修复在本次故障版本中
-仍然存在：脚本本身为 LF，清单为 CRLF。各平台都会覆盖共享清单，其换行因此取决于最后上传
-平台；必须在生成端显式指定换行。清单回归测试需比较原始字节，`read_text().splitlines()`
-会消除 LF/CRLF 差异，无法检查这一契约。
+`.gitattributes` 中的 `scripts/install/install.sh text eol=lf` 只约束 Git 检出脚本的换行，
+不能约束发布时生成的清单。各平台都会覆盖共享清单，必须在生成端显式指定换行。
+清单回归测试需比较 Windows 文本模式下生成清单的原始字节；`read_text().splitlines()`
+会消除 LF/CRLF 差异，无法检查这一契约。安装器测试应覆盖 Linux/macOS 平台选择时
+读取 CRLF 清单；模拟包测试不能替代原生平台安装验证。
 
 独立安装的 CLI `codex update` 和托管 daemon 使用 fork 安装器。
 官方 Homebrew、npm、pnpm、Bun、Vite+ 自动更新被拒绝，需要迁移到独立安装。
@@ -251,16 +230,14 @@ debug 和 `0.0.0` 源码构建不进行启动更新检查。
 定时更新可以先准备新版本包。切换运行中的 daemon 时，旧进程停止接收新 turn，等待运行中的 turn
 与已获准执行的请求结束，再退出并启动新版本。这个流程没有强制退出期限。手动更新和显式停机的
 默认宽限为 60 秒，配置上限为 300 秒。Windows 上的旧 daemon 可通过显式更新迁移到支持定时排空的版本。
-2026-11-20 核对上游历史：官方 [0.125.0](https://github.com/openai/codex/releases/tag/rust-v0.125.0)
-仍附带 GNU CLI，[#19445](https://github.com/openai/codex/pull/19445) 随后移除 GNU 主程序的发布任务。
-[#45546](https://github.com/openai/codex/pull/45546) 拆分 daemon 安装目录时保留了旧布局的
-上游更新资格范围。回归检查使用
+
+旧 standalone 布局的兼容背景见上游 [#45546](https://github.com/openai/codex/pull/45546)。
+回归检查使用
 `python3 .cache/remote-dev/remote-dev.py test -p codex-app-server-daemon -p codex-build-info --lib`。
 
 ## 证据与核对命令
 
 当前事实以三个工作流、`fork_release.py`、源准备脚本、安装器和对应测试为依据。
-本页不保留历史运行耗时、失败流水线和逐次验证结果。
 
 只读定位与链接核对可以本地执行：
 
@@ -281,5 +258,4 @@ python3 scripts/install/test_install_sh.py
 cargo nextest run --manifest-path codex-rs/Cargo.toml -p codex-build-info --lib
 ```
 
-这些命令不代表本次文档整理已执行测试或发布。三平台安装、签名体验、完整包运行和
-缓存性能需要各自的实测。
+三平台安装、签名体验、完整包运行和缓存性能需要分别验证。

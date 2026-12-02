@@ -81,5 +81,3 @@ cargo nextest run --manifest-path codex-rs/Cargo.toml -p codex-config -p codex-s
 cargo nextest run --manifest-path codex-rs/Cargo.toml -p codex-skills-extension --test executor_file_system_authority --test skills_extension --offline -E 'test(executor_discovery_routes_produce_equivalent_catalog_metadata) | test(v2_)'
 cargo nextest run --manifest-path codex-rs/Cargo.toml -p codex-core --lib --offline -E 'test(config::edit::tests::) | test(apply_role_skills_config_disables_skill_for_spawned_agent)'
 ```
-
-以上保留验证方式，不作为本次文档整理重新执行测试的声明。

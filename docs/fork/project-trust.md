@@ -34,10 +34,5 @@ python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib inputless_git_re
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib project_trust_prompt_requires_workspace_content
 ```
 
-2026-12-02 在约定的 Linux 远端验证：修复前，新增用例在只读权限断言处失败；
-修复后，包含该用例、projectless 会话切换、项目输入发现、启动默认值和登录引导的 13 个测试全部通过。
-Nextest run ID：`db9b9a3f-cfa4-49d8-810a-87da210e6c68`。
-修改的 Rust 文件通过 rustfmt 检查，`git diff --check` 通过。
-
 限制：默认权限不等于允许加载以后新出现的项目输入，也不构成永久信任。
 测试中的 Windows 分支不能替代 Windows 宿主上的实际沙箱验证。
