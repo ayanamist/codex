@@ -140,3 +140,85 @@ fn trusted_file_interactions_keep_their_original_handler() {
         Some(ReaderLink::External(terminal))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn zed_native_file_links_are_owned_by_the_terminal() {
+    const TEST: &str =
+        "terminal_hyperlinks::regression_tests::zed_native_file_links_are_owned_by_the_terminal";
+    // Isolate the process-wide opener configuration from other TUI tests.
+    if std::env::var_os("CODEX_TEST_NATIVE_FILE_LINK").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env("CODEX_TEST_NATIVE_FILE_LINK", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    configure_file_opener(UriBasedFileOpener::Zed);
+    LOCAL_WORKSPACE.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::markdown_render::preferences::set_document_links(false);
+    let file = FileLink {
+        path: "/repo/中文 Guide #1.md".to_string(),
+        location: Some(SourceLocation {
+            line: 42,
+            column: 3,
+        }),
+    };
+    let link = TerminalHyperlink::document(0..5, file.clone());
+    let url = "file:///repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3";
+    assert_eq!(link.terminal_destination().as_deref(), Some(url));
+    let line = HyperlinkLine {
+        line: Line::from("Guide"),
+        hyperlinks: vec![link.clone()],
+        source: None,
+    };
+    assert!(
+        decorate_spans(&line)
+            .iter()
+            .any(|span| span.content.contains(url))
+    );
+    assert_eq!(link.interaction_destination(), None);
+    assert_eq!(link.reader_destination(false), None);
+    assert_eq!(
+        link.reader_destination(true),
+        Some(ReaderLink::Document(file))
+    );
+
+    let cells: Vec<std::sync::Arc<dyn crate::history_cell::HistoryCell>> =
+        vec![std::sync::Arc::new(
+            crate::history_cell::AgentMarkdownCell::new(
+                "[Guide](/repo/main.rs:42:3)".into(),
+                Path::new("/repo"),
+            ),
+        )];
+    for modifiers in [
+        crossterm::event::KeyModifiers::NONE,
+        crossterm::event::KeyModifiers::CONTROL,
+    ] {
+        let mut view = crate::transcript_view::TranscriptView::default();
+        let area = Rect::new(2, 1, 60, 8);
+        view.render(area, &mut Buffer::empty(area), &cells);
+        assert!(view.reader_link_at(4, 1).is_none());
+        for kind in [
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            crossterm::event::MouseEventKind::Up(crossterm::event::MouseButton::Left),
+        ] {
+            let action = view.handle_mouse(
+                crossterm::event::MouseEvent {
+                    kind,
+                    column: 4,
+                    row: 1,
+                    modifiers,
+                },
+                &cells,
+            );
+            assert!(!matches!(
+                action,
+                Some(crate::transcript_view::ViewAction::OpenLink(_))
+            ));
+            view.render(area, &mut Buffer::empty(area), &cells);
+        }
+    }
+}

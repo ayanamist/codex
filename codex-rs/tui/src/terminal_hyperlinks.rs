@@ -313,7 +313,7 @@ impl TerminalHyperlink {
                 location,
             }))
         } else {
-            self.terminal_destination().map(ReaderLink::External)
+            self.interaction_destination().map(ReaderLink::External)
         }
     }
 
@@ -339,7 +339,12 @@ impl TerminalHyperlink {
         if crate::thread_links::thread_id(&self.destination).is_some() {
             return Some(self.destination.clone());
         }
-        self.terminal_destination()
+        self.terminal_destination().filter(|destination| {
+            // Native file links belong to the terminal's project navigation. A
+            // TUI click cannot be replayed to the terminal, and sending this URL
+            // to an OS handler loses the editor's remote workspace context.
+            !(self.is_document() && destination.starts_with("file:///"))
+        })
     }
 
     pub(crate) fn terminal_destination(&self) -> Option<String> {
