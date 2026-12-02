@@ -1,5 +1,8 @@
 name: rust-release-linux
 
+# Upstream rust-v0.173.0 adds libdeflate compression for npm artifacts.
+# This workflow publishes native packages only; there is no npm artifact step.
+
 on:
   push:
     branches:

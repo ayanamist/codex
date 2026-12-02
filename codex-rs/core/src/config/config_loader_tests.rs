@@ -363,8 +363,7 @@ async fn returns_config_error_for_schema_error_in_user_config() {
     let config_error = config_error_from_io(&err);
     let _guard = codex_utils_absolute_path::AbsolutePathBufGuard::new(tmp.path());
     let expected_config_error =
-        codex_config::config_error_from_typed_toml::<ConfigToml>(&config_path, contents)
-            .expect("schema error");
+        codex_config::config_error_from_typed_toml(&config_path, contents).expect("schema error");
     assert_eq!(config_error, &expected_config_error);
 }
 
@@ -488,7 +487,7 @@ exclude = ["LEGACY_*"]
 
     assert_eq!(
         config_error_from_io(&err),
-        &config_error_from_typed_toml::<ConfigToml>(&config_path, contents)
+        &config_error_from_typed_toml(&config_path, contents)
             .expect("mixed shell policy should produce a typed config error")
     );
 }
@@ -846,8 +845,8 @@ collaboration_modes = "true""#;
     std::fs::write(&config_path, contents).expect("write config");
 
     let _guard = codex_utils_absolute_path::AbsolutePathBufGuard::new(tmp.path());
-    let error = codex_config::config_error_from_typed_toml::<ConfigToml>(&config_path, contents)
-        .expect("schema error");
+    let error =
+        codex_config::config_error_from_typed_toml(&config_path, contents).expect("schema error");
 
     let value_line = contents.lines().nth(1).expect("value line");
     let value_column = value_line.find("\"true\"").expect("value") + 1;
@@ -1488,11 +1487,17 @@ personality = true
 }
 
 #[tokio::test]
-async fn system_requirements_control_in_app_updates() -> anyhow::Result<()> {
+async fn system_requirements_control_update_features() -> anyhow::Result<()> {
     let tmp = tempdir()?;
     let codex_home = tmp.path().join("home");
     tokio::fs::create_dir_all(&codex_home).await?;
     let cwd = AbsolutePathBuf::from_absolute_path(tmp.path())?;
+
+    tokio::fs::write(
+        codex_home.join("config.toml"),
+        "[features]\ndaemon_updates = false\n",
+    )
+    .await?;
 
     let default_config = ConfigBuilder::default()
         .codex_home(codex_home.clone())
@@ -1501,6 +1506,7 @@ async fn system_requirements_control_in_app_updates() -> anyhow::Result<()> {
         .build()
         .await?;
     assert!(default_config.features.enabled(Feature::InAppUpdates));
+    assert!(default_config.features.enabled(Feature::DaemonUpdates));
 
     let requirements_path = tmp.path().join("requirements.toml");
     tokio::fs::write(
@@ -1508,6 +1514,7 @@ async fn system_requirements_control_in_app_updates() -> anyhow::Result<()> {
         r#"
 [features]
 in_app_updates = false
+daemon_updates = false
 "#,
     )
     .await?;
@@ -1521,6 +1528,7 @@ in_app_updates = false
         .await?;
 
     assert!(!managed_config.features.enabled(Feature::InAppUpdates));
+    assert!(!managed_config.features.enabled(Feature::DaemonUpdates));
     Ok(())
 }
 

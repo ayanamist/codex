@@ -1,7 +1,7 @@
 # 构建与发布维护参考
 
 范围：`ayanamist/codex` 的三平台独立构建、打包与 GitHub Releases 分发。
-核对日期：2026-11-18；工作区版本：`0.170.0`。
+核对日期：2026-12-02；工作区版本：`0.173.0`。
 关键词：release、GitHub Actions、版本、helper、glibc、V8、rust-cache、prerelease、latest。
 安装与更新操作见 [中文使用手册](../install.md)。
 
@@ -21,6 +21,15 @@
 与路径过滤使用相同的排除规则，避免其他平台的单独调整使当前发布过时。
 同一平台串行运行；一个平台失败不会取消其他平台，也不妨碍成功平台保存缓存。
 公共构建、版本和打包步骤的修改必须同步到三个工作流。
+
+`rust-v0.173.0`（`fcff6f6317b59220fa4a928b10c8f75cc706960d`）对上游
+`rust-release.yml` 的修改只涉及 npm tarball 的 libdeflate 重压缩及 artifact
+压缩等级。已核对三个平台工作流：它们只发布原生包，没有 npm artifact 步骤，
+因此无需移植该步骤；三个文件均记录了此适用边界。上游 V8 发布及 canary
+工作流继续保持删除。依据为该 tag 相对共同祖先的工作流差异和当前平台工作流。
+可用 `git diff rust-v0.172.0..rust-v0.173.0 -- .github/workflows/rust-release.yml`
+及 `actionlint .github/workflows/rust-release-{linux,macos,windows}.yml` 复核；
+本机 Linux 构建检查不能证明 macOS、Windows 或 GitHub Actions 发布成功。
 
 集成上游时，合并已发布的准确稳定 tag，保留集成分支中的上游源码和 manifest。
 无需手工修改 Cargo 版本或创建 fork tag。推送前审查预期变更；
