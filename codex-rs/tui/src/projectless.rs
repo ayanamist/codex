@@ -1,4 +1,4 @@
-//! Select desktop-like execution defaults for positively discovered local projectless folders.
+//! Select desktop-like execution defaults for local folders without project inputs.
 //! Saved trust, explicit choices, managed policy, and remote execution retain their own defaults.
 
 use crate::app_server_session::AppServerSession;
@@ -28,9 +28,20 @@ pub(crate) fn apply_defaults(
 ) -> AppliedDefaults {
     let defaults = &response.config;
     let effective = config.config_layer_stack.effective_config();
-    if response.layers.as_ref().is_none_or(|layers| layers.iter().any(|layer| {
-        layer["name"]["type"] == "project"
-    }))
+    let without_project_inputs = match response.has_project_trust_inputs {
+        Some(has_inputs) => !has_inputs,
+        // Older servers can only positively identify projectless folders.
+        None => {
+            config.config_layer_stack.is_projectless()
+                && response.layers.as_ref().is_some_and(|layers| {
+                    !layers
+                        .iter()
+                        .any(|layer| layer["name"]["type"] == "project")
+                })
+        }
+    };
+    if !without_project_inputs
+        || response.layers.is_none()
         || app_server.uses_remote_workspace()
         || defaults.sandbox_mode.is_some()
         || defaults.sandbox_workspace_write.is_some()
@@ -40,7 +51,6 @@ pub(crate) fn apply_defaults(
         || ["project_root_markers", "projects"].iter().any(|key|
             serde_json::to_value(effective.get(*key)).ok().as_ref()
                 != Some(defaults.additional.get(*key).unwrap_or(&serde_json::Value::Null)))
-        || !config.config_layer_stack.is_projectless()
         || config.active_project.trust_level.is_some()
         || config.workspace_roots.len() != 1
         || config.workspace_roots.first() != Some(&config.cwd)

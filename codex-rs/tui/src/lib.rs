@@ -2127,7 +2127,8 @@ async fn run_ratatui_app(
     }
 
     set_default_client_residency_requirement(config.enforce_residency.value());
-    let is_first_run = config.active_project.trust_level.is_none();
+    // Folders without project inputs never need a saved trust decision.
+    let is_first_run = should_show_onboarding;
     #[cfg(target_os = "windows")]
     let should_prompt_windows_sandbox_nux_at_startup = trust_decision_was_made;
     #[cfg(not(target_os = "windows"))]

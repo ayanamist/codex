@@ -451,6 +451,8 @@ mod tests;
 pub(crate) struct EffectiveConfig {
     pub config: codex_app_server_protocol::Config,
     pub layers: Option<Vec<JsonValue>>,
+    #[serde(rename = "hasProjectTrustInputs")]
+    pub has_project_trust_inputs: Option<bool>,
 }
 
 pub(crate) async fn read_effective_config_with_layers(

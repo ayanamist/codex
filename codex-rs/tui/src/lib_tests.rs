@@ -63,12 +63,21 @@ requires_openai_auth = {requires_openai_auth}
         let (login_status, account) = get_login_status(&mut server).await?;
         assert_eq!(account.requires_openai_auth, requires_openai_auth);
         assert_eq!(
+            should_show_onboarding(login_status, account.requires_openai_auth, false),
+            requires_openai_auth
+        );
+        assert_eq!(
             should_show_login_screen(login_status, account.requires_openai_auth),
             requires_openai_auth
         );
         assert!(!should_show_login_screen(
             LoginStatus::AuthMode(AuthMode::Chatgpt),
             account.requires_openai_auth
+        ));
+        assert!(!should_show_onboarding(
+            LoginStatus::AuthMode(AuthMode::Chatgpt),
+            account.requires_openai_auth,
+            false
         ));
         server.shutdown().await?;
     }
