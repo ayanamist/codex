@@ -588,47 +588,37 @@ class ForkReleaseTests(unittest.TestCase):
             _, publication = self.publish("rust-v0.167.0-fork.bbbbbbbb", directory, [{"draft": False}, every, every])
             self.assertEqual([args for args in publication if args[2] == "edit"], [])
 
-    def test_linux_and_windows_promote_the_same_tag_in_either_order_without_macos(self):
+    def test_linux_promotes_after_uploading_checksums_without_other_platforms(self):
         tag = "rust-v0.167.0-fork.bbbbbbbb"
-        linux, windows = release.LATEST_TARGETS
-        for first, second in ((linux, windows), (windows, linux)):
-            with self.subTest(first=first), tempfile.TemporaryDirectory() as temporary:
-                directory = Path(temporary)
-                self.make_archives(directory, [first])
-                _, publication = self.publish(
-                    tag, directory, [None, self.assets(first), self.assets(first)], promote_when_ready=True,
-                )
-                self.assertIn("--prerelease", publication[0])
-                self.assertIn("--latest=false", publication[0])
-                self.assertFalse(any(args[2] == "edit" for args in publication))
-                for archive in directory.glob("codex-package-*.tar.gz"):
-                    archive.unlink()
-                self.make_archives(directory, [second])
-                _, publication = self.publish(
-                    tag, directory, [{"draft": False}, self.assets(first, second), self.assets(first, second)],
-                    promote_when_ready=True,
-                )
-                self.assertEqual(publication[-1], (
-                    "gh", "release", "edit", tag, "--repo", "ayanamist/codex", "--prerelease=false", "--latest",
-                ))
-                self.assertEqual(publication[-2][2], "upload")
-                self.assertTrue(publication[-2][-1].endswith("codex-package_SHA256SUMS"))
+        linux = "x86_64-unknown-linux-gnu"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.make_archives(directory, [linux])
+            _, publication = self.publish(
+                tag, directory, [None, self.assets(linux), self.assets(linux)], promote_when_ready=True,
+            )
+            self.assertIn("--prerelease", publication[0])
+            self.assertIn("--latest=false", publication[0])
+            self.assertEqual([args[2] for args in publication], ["create", "upload", "upload", "edit"])
+            self.assertTrue(publication[-2][-1].endswith("codex-package_SHA256SUMS"))
+            self.assertEqual(publication[-1], (
+                "gh", "release", "edit", tag, "--repo", "ayanamist/codex", "--prerelease=false", "--latest",
+            ))
 
-    def test_promotion_requires_both_linux_and_windows_even_when_macos_is_present(self):
-        mac = release.TARGETS[1]
-        for target in release.LATEST_TARGETS:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
-                directory = Path(temporary)
-                self.make_archives(directory, [target])
-                _, publication = self.publish(
-                    "rust-v0.167.0-fork.bbbbbbbb", directory,
-                    [{"draft": False}, self.assets(target, mac), self.assets(target, mac)],
-                    promote_when_ready=True,
-                )
-                self.assertFalse(any(args[2] == "edit" for args in publication))
+    def test_windows_publication_does_not_promote_even_if_linux_asset_is_present(self):
+        linux, windows = release.LINUX_TARGET, "x86_64-pc-windows-msvc"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.make_archives(directory, [windows])
+            both = self.assets(linux, windows)
+            _, publication = self.publish(
+                "rust-v0.167.0-fork.bbbbbbbb", directory,
+                [{"draft": False}, both, both], promote_when_ready=True,
+            )
+            self.assertEqual([args[2] for args in publication], ["upload", "upload"])
 
     def test_promotion_observes_a_concurrent_sibling_upload_and_can_be_retried(self):
-        linux, windows = release.LATEST_TARGETS
+        linux, windows = release.LINUX_TARGET, "x86_64-pc-windows-msvc"
         both = self.assets(linux, windows)
         for snapshots in ([self.assets(linux), both, both], [both, both]):
             with self.subTest(snapshots=snapshots), tempfile.TemporaryDirectory() as temporary:
@@ -651,13 +641,23 @@ class ForkReleaseTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            self.make_archives(directory, [release.LATEST_TARGETS[0]])
+            self.make_archives(directory, [release.LINUX_TARGET])
             with patch.dict("os.environ", {"GITHUB_REPOSITORY": "ayanamist/codex"}), patch(
-                "fork_release.github_json", side_effect=[{"draft": False}, self.assets(*release.LATEST_TARGETS)],
+                "fork_release.github_json", side_effect=[{"draft": False}, self.assets(release.LINUX_TARGET)],
             ), patch("fork_release.run", side_effect=run) as commands:
                 with self.assertRaises(subprocess.CalledProcessError):
                     release.publish("rust-v0.167.0-fork.bbbbbbbb", directory, promote_when_ready=True)
             self.assertFalse(any(call.args[:3] == ("gh", "release", "edit") for call in commands.call_args_list))
+
+    def test_promotion_fails_if_the_uploaded_linux_package_is_missing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.make_archives(directory, [release.LINUX_TARGET])
+            with self.assertRaisesRegex(RuntimeError, "Uploaded Linux package is missing"):
+                self.publish(
+                    "rust-v0.167.0-fork.bbbbbbbb", directory,
+                    [{"draft": False}, self.assets(), self.assets()], promote_when_ready=True,
+                )
 
     def test_github_release_metadata_determines_the_stable_channel(self):
         self.assertTrue(should_make_latest("0.167.0-custom-build.ABC123", {

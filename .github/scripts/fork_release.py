@@ -17,12 +17,12 @@ from releases import is_valid_release_version, numbered_fork_revision
 ROOT = Path(__file__).resolve().parents[2]
 UPSTREAM = "openai/codex"
 DOCUMENTATION_GLOBS = ("docs/**", "**/*.md", "**/*.mdx", "**/*.rst", "**/*.adoc", "**/*.mmd")
+LINUX_TARGET = "x86_64-unknown-linux-gnu"
 TARGETS = (
-    "x86_64-unknown-linux-gnu",
+    LINUX_TARGET,
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
 )
-LATEST_TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
 
 
 def upstream_target(target: str) -> str:
@@ -435,9 +435,11 @@ def publish(tag: str, directory: Path, *, promote_when_ready: bool = False) -> N
         published = sums.keys()
     else:
         raise RuntimeError("Release assets kept changing while writing checksums")
-    # Packages reach the release only after the platform's build and identity checks.
-    # Wait for both required packages and a successful checksum upload, not macOS.
-    if promote_when_ready and all(f"codex-package-{target}.tar.gz" in sums for target in LATEST_TARGETS):
+    # Only the Linux publisher promotes the release, after its package and checksums are uploaded.
+    linux_archive = f"codex-package-{LINUX_TARGET}.tar.gz"
+    if promote_when_ready and linux_archive in local:
+        if linux_archive not in sums:
+            raise RuntimeError(f"Uploaded Linux package is missing from the release: {linux_archive}")
         run("gh", "release", "edit", tag, "--repo", repository, "--prerelease=false", "--latest")
 
 
@@ -480,7 +482,7 @@ def main() -> None:
     publish_parser = commands.add_parser("publish")
     publish_parser.add_argument("--tag", required=True)
     publish_parser.add_argument("--directory", required=True, type=Path)
-    publish_parser.add_argument("--promote-when-ready", action="store_true", help="Promote to latest once Linux and Windows packages and checksums are published.")
+    publish_parser.add_argument("--promote-when-ready", action="store_true", help="Promote to latest when this invocation publishes the Linux package and checksums.")
     args = parser.parse_args()
     if args.command == "resolve":
         resolve(args.tag, args.github_output, ignored_paths=tuple(args.ignored_path))

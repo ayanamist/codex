@@ -173,7 +173,7 @@ jobs:
           [[ "$voice_commit" == "$CODEX_VOICE_HELPER_COMMIT" ]]
       - name: Check all packaged ELF imports against glibc 2.38
         run: python .github/scripts/check_linux_glibc.py upstream-package
-      - name: Publish the package and promote the release when Linux and Windows are ready
+      - name: Publish the Linux package and promote the release
         if: needs.resolve.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

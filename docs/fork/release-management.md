@@ -2,7 +2,7 @@
 
 范围：`ayanamist/codex` 的三平台独立构建、打包与 GitHub Releases 分发。
 核对日期：2026-12-02；工作区版本：`0.173.0`。
-关键词：release、GitHub Actions、版本、helper、glibc、V8、rust-cache、prerelease、latest。
+关键词：release、GitHub Actions、cargo-xwin、Windows MSVC、helper、glibc、V8、rust-cache、prerelease、latest。
 安装与更新操作见 [中文使用手册](../install.md)。
 
 ## 工作流与发布入口
@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | Linux x64 GNU | [`rust-release-linux.yml`](../../.github/workflows/rust-release-linux.yml) | `ubuntu-22.04` | 180 分钟 |
 | macOS ARM64 | [`rust-release-macos.yml`](../../.github/workflows/rust-release-macos.yml) | `macos-15` | 每个构建 300 分钟；打包 60 分钟 |
-| Windows x64 MSVC | [`rust-release-windows.yml`](../../.github/workflows/rust-release-windows.yml) | `windows-2025` | 180 分钟 |
+| Windows x64 MSVC | [`rust-release-windows.yml`](../../.github/workflows/rust-release-windows.yml) | `ubuntu-24.04` 交叉编译，`windows-2025` 打包验证 | 构建 180 分钟；打包 60 分钟 |
 
 向 `fork-release` 推送代码会触发发布。仅修改 `docs/**` 或 `.md`、`.mdx`、`.rst`、
 `.adoc`、`.mmd` 文件的推送被忽略。手动 `workflow_dispatch` 不受路径过滤影响。
@@ -57,21 +57,18 @@ artifact 压缩配置不适用于这些工作流。fork 不启用上游 V8 发�
 首个平台创建非 latest 的 prerelease，随后各平台通过 `--clobber` 上传本平台包、
 安装器，并根据远端资产摘要重新生成 `codex-package_SHA256SUMS`。
 发布说明在创建时写入，后续平台不覆盖。
-Linux 和 Windows 的最后一个发布步骤传入 `publish --promote-when-ready`。
-各平台包只在编译、打包和身份检查通过后上传；发布脚本在同一 tag 的 Linux x64 GNU、
-Windows x64 MSVC 包均存在且共享校验清单成功上传、包集合稳定后，执行
-`gh release edit TAG --prerelease=false --latest`，将该 release 晋升为默认稳定版。
-两个平台谁先完成都可以；只有一个平台包时继续保持 prerelease，失败平台补跑后可完成晋升。
-macOS 不作为晋升条件，也不执行晋升；其包仍独立上传到同一 release 并更新共享校验清单。
+Linux 的最后一个发布步骤传入 `publish --promote-when-ready`。Linux 包通过身份和 glibc
+检查后上传。发布脚本在当前调用上传 Linux 包和共享校验清单、确认同一 tag 的包集合稳定后，
+执行 `gh release edit TAG --prerelease=false --latest`。Windows 和 macOS 按各自进度上传包并更新校验清单。
 
-就绪检查依据对应 tag 的包资产和 SHA-256 摘要，不查询兄弟工作流的运行状态；
-已成功上传的同提交包在重跑中可复用。自动发布不执行相对于当前 latest 的版本和提交祖先检查。
-晋升前，默认安装入口继续提供先前的稳定版；预发布版本需要通过安装器显式指定版本安装。
+晋升前，默认安装入口继续提供先前的稳定版；预发布版本可以通过安装器显式指定。
+如果 Linux 先完成，其他平台的默认安装需等对应包及其校验值发布。
+自动发布不执行相对于当前 latest 的版本和提交祖先检查。
 
 ## 构建与包内容
 
 发布流程只重新编译 CLI 和独立 executor 及其依赖。
-Linux 和 Windows 在同一次构建中选择两个入口：
+Linux 和 Windows 各用一次构建选择两个入口。Linux 使用下列构建命令。
 
 ```sh
 cargo build --locked --release --timings \
@@ -79,7 +76,12 @@ cargo build --locked --release --timings \
   --bin codex --bin codex-exec-server --target "$TARGET"
 ```
 
-此命令由工作流在准备完成的构建副本中执行。开发验证使用约定的构建环境。
+Windows 在准备完成的 Ubuntu 构建副本中使用 `cargo xwin build` 加上相同参数，
+目标为 `x86_64-pc-windows-msvc`。工作流固定并校验 cargo-xwin 0.24.2 的发行包，
+用 LLVM 18、xwin 提供的 MSVC CRT 和 Windows SDK 构建，CMake 使用 Ninja。
+编译保留 MSVC 静态 CRT、栈大小设置和 libcurl、SQLite 的参数。两个 `.exe`
+作为七天有效的 artifact 传给 Windows 打包 job，在 Windows 上组包并运行三个身份检查。
+工具行为及版本见 [cargo-xwin v0.24.2](https://github.com/rust-cross/cargo-xwin/tree/v0.24.2)。
 
 macOS 通过两个 matrix job 分别构建 `codex` 和 `codex-exec-server`。
 两者共享同一个 rust-cache key，仅 `codex` job 保存缓存。
@@ -157,7 +159,8 @@ Cargo 依赖及第三方编译产物通过 rust-cache 保留；显式 key 包含
 表示恢复完成；`full match: false` 仅表示通过 restore key 前缀恢复了旧依赖指纹的缓存，
 不表示恢复失败。该行为见固定版本的 [rust-cache 恢复逻辑](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/restore.ts)。
 缓存仍会受编译器、依赖、编译参数和存储淘汰影响，不能保证暖构建时长。
-Windows 使用短 Cargo home，并在依赖解析前启用 Git longpaths。
+Windows 交叉编译使用独立的 Ubuntu/MSVC 缓存 key，参与缓存指纹的环境变量包含
+cargo-xwin 版本及 libcurl、SQLite 的编译参数。
 
 `rust-build-timings-*` artifact 保留 Cargo HTML timings 和源适配报告，保存七天。
 macOS 分别保存两个入口的 timing artifact；不再生成 sccache JSON 或暖构建测量 artifact。
@@ -173,20 +176,16 @@ Cargo jobserver 也协调部分 rustc 代码生成；最终只剩一个编译单
 该单元的耗时也不能全部归为系统链接。比较必须固定源码、profile、runner 和可比缓存状态，
 并同时记录内存及 swap。
 
-发布工作流在各目标原生系统编译，不支持交叉编译发布。
-引入交叉编译需验证工具链、依赖和运行行为；macOS 还需确认 Apple SDK 使用条件、
-framework 和 deployment target。
-
-现有打包契约限定重新编译 CLI/executor 并校验复用 helper 的字节。
-跨编译可行性仍需检查这两个入口的实际传递依赖与 native build scripts，
-不能根据独立的 Bazel 配置或复用上游 helper 就推断 Cargo 能成功跨编译。
-macOS 原生 strip/签名和各平台包身份检查仍有独立作用；
-`--version`、`--build-commit` 只覆盖加载与身份，不覆盖沙箱、ConPTY、keychain 或完整运行行为。
+Windows 使用 Linux 交叉编译，Linux 和 macOS 使用原生构建。首次端到端验证需确认
+MSVC 原生依赖的编译与链接、artifact 交接、Windows 身份检查及 release 晋升。
+`--version`、`--build-commit` 覆盖加载与身份；沙箱、ConPTY、keychain 和完整运行行为需单独验证。
+上游 `rust-v0.173.0` 的 Windows MSVC 包已在 Linux 上通过 `fork_release.py prepare`
+的下载、解包、SHA-256 和上游构建身份检查。
 
 核对命令（不触发构建）：
 
 ```sh
-rg -n 'CARGO_BUILD_JOBS|cargo build|codesign|Check the packaged' .github/workflows/rust-release-*.yml
+rg -n 'CARGO_BUILD_JOBS|cargo (xwin )?build|codesign|Check the packaged' .github/workflows/rust-release-*.yml
 rg -n '^\[profile.release\]|^lto =|^codegen-units =' codex-rs/Cargo.toml
 ```
 
@@ -197,7 +196,7 @@ rg -n '^\[profile.release\]|^lto =|^codegen-units =' codex-rs/Cargo.toml
 解析 latest 或指定版本，并验证 SHA-256；默认请求失败就停止，不回退官方分发。
 继承的 `CODEX_INSTALLER_USE_RELEASES_OPENAI_COM` 不能切换到官方镜像。
 安装器接受合法 SemVer 后缀，也保留历史编号版本支持。
-`latest` 查询只选择稳定发布；Linux 和 Windows 包就绪并自动晋升后，默认安装入口使用新版本。
+`latest` 查询只选择稳定发布；Linux 包发布并晋升后，默认安装入口解析到新版本。
 
 共享校验清单 `codex-package_SHA256SUMS` 必须在所有发布平台固定输出 UTF-8、LF 换行，
 不使用 Windows 文本模式默认的 CRLF。Unix 安装器同时接受 LF 和 CRLF，解析时只移除行尾

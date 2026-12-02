@@ -56,11 +56,11 @@ jobs:
   build:
     needs: resolve
     if: needs.resolve.outputs.should_build == 'true'
-    name: Build codex - x86_64-pc-windows-msvc
-    runs-on: windows-2025
+    name: Cross-compile codex - x86_64-pc-windows-msvc
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         shell: bash
@@ -70,8 +70,21 @@ jobs:
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       # Keep native compiler inputs visible when the dependency cache is keyed.
       LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
+      # cargo-xwin sets its own target CFLAGS. Forward the libcurl flag through clang-cl.
+      CL_FLAGS: -DCURL_ENABLE_NTLM
       TARGET: x86_64-pc-windows-msvc
+      CARGO_XWIN_VERSION: "0.24.2"
     steps:
+      - name: Free disk space and add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a || true
+          sudo fallocate -l 8G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -m
+          df -h
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ needs.resolve.outputs.fork_commit }}
@@ -79,22 +92,22 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.12"
-      - name: Configure short Cargo paths and Git long paths on Windows
-        shell: pwsh
-        run: |
-          # Keep paths short for remaining git dependencies and older reruns.
-          $cargoHome = Join-Path ([System.IO.Path]::GetPathRoot($env:GITHUB_WORKSPACE)) 'c'
-          New-Item -ItemType Directory -Force -Path $cargoHome | Out-Null
-          "CARGO_HOME=$cargoHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          git config --global core.longpaths true
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master: explicit toolchain input
         with:
           toolchain: ${{ needs.resolve.outputs.rust_toolchain }}
           targets: x86_64-pc-windows-msvc
-      - name: Configure MSVC
-        uses: ./.github/actions/setup-msvc-env
-        with:
-          target: x86_64-pc-windows-msvc
+      - name: Install the Windows cross-compilation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18 llvm-18 libclang-18-dev cmake ninja-build nasm
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+          archive="cargo-xwin-v$CARGO_XWIN_VERSION.x86_64-unknown-linux-musl.tar.gz"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/rust-cross/cargo-xwin/releases/download/v$CARGO_XWIN_VERSION/$archive"
+          printf '%s  %s\n' b17075336a26dbbb11e6ad02c91b198da175f2fab7e252ca60cce532ab61337d "$RUNNER_TEMP/$archive" \
+            | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" cargo-xwin
+          install -m 0755 "$RUNNER_TEMP/cargo-xwin" "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-xwin"
       - name: Prepare pinned V8 Rust sources without native submodules
         run: python .github/scripts/prepare_rusty_v8_source.py
       - name: Adapt application version reads in the build checkout
@@ -111,8 +124,8 @@ jobs:
           prefix-key: fork-release-v2
           # Keep profiles/patches isolated while allowing fallback across version
           # and dependency updates. rust-cache fingerprints dependencies itself.
-          key: windows-2025-x86_64-pc-windows-msvc-${{ steps.build_settings.outputs.build_settings_hash }}
-          env-vars: LIBSQLITE3_FLAGS
+          key: ubuntu-24.04-xwin-x86_64-pc-windows-msvc-${{ steps.build_settings.outputs.build_settings_hash }}
+          env-vars: LIBSQLITE3_FLAGS CL_FLAGS CARGO_XWIN_VERSION
           workspaces: codex-rs -> target
           cache-bin: "false"
           cache-workspace-crates: "false"
@@ -130,9 +143,15 @@ jobs:
         id: compile
         working-directory: codex-rs
         run: |
-          cargo build --locked --release --timings \
+          cargo xwin build --locked --release --timings \
             -p codex-cli -p codex-exec-server-cli \
             --bin codex --bin codex-exec-server --target "$TARGET"
+      - name: Report resource usage and OOM kills
+        if: always() && steps.compile.outcome != 'skipped'
+        run: |
+          free -m
+          df -h
+          sudo dmesg 2>/dev/null | grep -i -E 'out of memory|oom|killed process' | tail -n 20 || true
       - name: Upload Cargo build timings
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -143,13 +162,57 @@ jobs:
             build-metrics/fork-source-preparation.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Upload the fork executables
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: fork-windows-binaries
+          path: |
+            codex-rs/target/x86_64-pc-windows-msvc/release/codex.exe
+            codex-rs/target/x86_64-pc-windows-msvc/release/codex-exec-server.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.should_build == 'true'
+    name: Package and smoke test codex - x86_64-pc-windows-msvc
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resolve.outputs.fork_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: fork-windows-binaries
+          path: fork-binaries
+      - name: Download and verify the upstream package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          UPSTREAM_COMMIT: ${{ needs.resolve.outputs.upstream_commit }}
+        run: |
+          python .github/scripts/fork_release.py prepare \
+            --tag "$RELEASE_TAG" --upstream-commit "$UPSTREAM_COMMIT" \
+            --target "$TARGET" --package-dir "$GITHUB_WORKSPACE/upstream-package" \
+            --env-file "$GITHUB_ENV"
       - name: Assemble the package with the fork CLI and executor
         run: |
-          suffix=".exe"
           python .github/scripts/fork_release.py assemble \
             --package-dir "$GITHUB_WORKSPACE/upstream-package" \
-            --binary "codex-rs/target/$TARGET/release/codex$suffix" \
-            --exec-server-binary "codex-rs/target/$TARGET/release/codex-exec-server$suffix" \
+            --binary fork-binaries/codex.exe \
+            --exec-server-binary fork-binaries/codex-exec-server.exe \
             --output-dir dist
       - name: Check the packaged CLI, executor, and voice helper identities
         run: |
@@ -160,9 +223,9 @@ jobs:
           [[ "$executor_version" == "codex-exec-server $FORK_VERSION" ]]
           voice_commit="$("upstream-package/codex-resources/voice/bin/codex-voice-host$suffix" --build-commit)"
           [[ "$voice_commit" == "$CODEX_VOICE_HELPER_COMMIT" ]]
-      - name: Publish the package and promote the release when Linux and Windows are ready
+      - name: Add the Windows package to the release
         if: needs.resolve.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
-        run: python .github/scripts/fork_release.py publish --tag "$RELEASE_TAG" --directory dist --promote-when-ready
+        run: python .github/scripts/fork_release.py publish --tag "$RELEASE_TAG" --directory dist

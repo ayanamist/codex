@@ -1,7 +1,7 @@
 # Fork 发布工作流
 
-范围：`ayanamist/codex`；核对日期：2026-11-20；工作区版本：`0.171.0`。
-关键词：GitHub Actions、release、workflow_dispatch、latest、三平台。
+范围：`ayanamist/codex`；核对日期：2026-12-02；工作区版本：`0.173.0`。
+关键词：GitHub Actions、release、workflow_dispatch、prerelease、latest、cargo-xwin。
 
 | 平台 | 工作流 |
 | --- | --- |
@@ -21,18 +21,16 @@ fork 继续使用 Cargo 构建。可使用 `actionlint .github/workflows/rust-re
 失败时，在对应工作流选择 **Re-run failed jobs**；也可以在 `fork-release` 上使用
 **Run workflow** 手动运行。当前没有编译缓存测量开关，工作流不使用 sccache。
 
-Linux 和 Windows 在同一构建中生成 CLI 和 executor。
+Linux 和 Windows 各用一个构建 job 生成 CLI 和 executor。Windows 在 `ubuntu-24.04`
+用 `cargo xwin` 交叉编译，随后由 `windows-2025` 的 package job 组装、运行身份检查和发布。
 macOS 通过两个 matrix job 分别构建，两者共享 rust-cache，由 CLI job 保存缓存；
 签名后的可执行文件作为一天有效的 artifact 传给 package job，由它统一打包发布。
 
 各平台独立上传相同 tag 的资产，首个平台创建 prerelease。
-Linux 和 Windows 在构建、打包和检查通过后的发布步骤传入 `--promote-when-ready`：
-同一 tag 的两个平台包均存在、共享校验清单成功上传且包集合稳定后，自动移除 prerelease
-并设为 `latest`。就绪依据是对应 release 的包资产，不需要等待 macOS；
-macOS 随后独立补包并更新校验清单，不修改稳定通道。
-
-缺少 Linux 或 Windows 包时保持 prerelease；失败平台补跑成功后可完成晋升。
-默认安装器在晋升后使用新稳定版；晋升前仍可显式指定预发布版本安装。
+Linux 在构建、打包和检查通过后发布 Linux 包及共享校验清单，随后移除 prerelease 并设为
+`latest`。Windows 和 macOS 按各自进度上传对应平台的包和校验清单。
+如果 Linux 先完成，其他平台的默认安装需等对应包上传。
+Linux 发布失败时可重跑 Linux 工作流完成晋升。
 
 版本、上游包校验、helper 复用、缓存和验证入口见
 [构建与发布维护参考](../../docs/fork/release-management.md)。
