@@ -465,21 +465,7 @@ impl App {
     }
 }
 
-fn editor_file_command(url: &str) -> std::io::Result<tokio::process::Command> {
-    if let Some(path) = url.strip_prefix("zed://file/") {
-        // Use Zed's CLI rather than the OS URI handler. In WSL the CLI forwards the
-        // distribution and user to Windows Zed; xdg-open may hand the URI to a browser.
-        // Decode only after parsing the URL so spaces, Unicode, and literal '#' survive.
-        let path = url::Url::parse(&format!("file:///{path}"))
-            .ok()
-            .and_then(|url| url.to_file_path().ok())
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid Zed file URI")
-            })?;
-        let mut command = tokio::process::Command::new("zed");
-        command.arg(path);
-        return Ok(command);
-    }
+fn editor_file_command(url: &str) -> tokio::process::Command {
     #[cfg(target_os = "windows")]
     let command = {
         let mut command = tokio::process::Command::new("powershell.exe");
@@ -499,11 +485,11 @@ fn editor_file_command(url: &str) -> std::io::Result<tokio::process::Command> {
         command.arg(url);
         command
     };
-    Ok(command)
+    command
 }
 
 async fn open_editor_file_url(url: &str) -> std::io::Result<()> {
-    let status = editor_file_command(url)?
+    let status = editor_file_command(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

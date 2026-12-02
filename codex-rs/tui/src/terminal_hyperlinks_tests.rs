@@ -82,37 +82,50 @@ fn source_wrapping_clips_a_cursor_sentinel_at_the_input_boundary() {
 
 #[cfg(unix)]
 #[test]
-fn zed_file_links_separate_terminal_navigation_from_editor_handoff() {
-    let location = Some(SourceLocation {
-        line: 42,
-        column: 3,
-    });
-    let path = "/repo/中文 Guide #1.md";
-    let link = TerminalHyperlink::document(
-        0..4,
-        FileLink {
-            path: path.to_string(),
-            location,
-        },
-    );
-    let terminal = editor_file_url(terminal_editor_scheme("zed", true), path, location).unwrap();
-    assert_eq!(
-        terminal,
-        "file:///repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3"
-    );
-    assert_eq!(
-        link.interaction_destination_from_terminal(terminal),
-        "zed://file/repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3"
-    );
-    let terminal = editor_file_url("vscode", path, location).unwrap();
-    assert_eq!(
-        link.interaction_destination_from_terminal(terminal.clone()),
-        terminal
-    );
-    assert_eq!(
-        editor_file_url(terminal_editor_scheme("zed", true), "/repo/main.rs", None).as_deref(),
-        Some("file:///repo/main.rs")
-    );
+fn zed_file_links_use_native_urls_in_any_terminal() {
+    for (opener, terminal) in [
+        (UriBasedFileOpener::Auto, Some("Zed")),
+        (UriBasedFileOpener::Zed, Some("Zed")),
+        (UriBasedFileOpener::Zed, Some("vscode")),
+        (UriBasedFileOpener::Zed, Some("tmux")),
+        (UriBasedFileOpener::Zed, None),
+    ] {
+        let scheme = editor_scheme(opener, terminal).unwrap();
+        assert_eq!(scheme, "file");
+        let location = Some(SourceLocation {
+            line: 42,
+            column: 3,
+        });
+        let url = editor_file_url(scheme, "/repo/中文 Guide #1.md", location).unwrap();
+        assert_eq!(
+            url,
+            "file:///repo/%E4%B8%AD%E6%96%87%20Guide%20%231.md:42:3"
+        );
+        assert!(matches_editor_file_url(&url, scheme));
+        assert_eq!(
+            editor_file_url(scheme, "/repo/main.rs", None).as_deref(),
+            Some("file:///repo/main.rs")
+        );
+    }
+}
+
+#[test]
+fn editor_file_url_matching_respects_the_configured_scheme() {
+    assert!(matches_editor_file_url("file:///repo/main.rs:42:3", "file"));
+    assert!(matches_editor_file_url(
+        "vscode://file/repo/main.rs:42:3",
+        "vscode"
+    ));
+    assert!(!matches_editor_file_url("file:///repo/main.rs", "vscode"));
+    assert!(!matches_editor_file_url(
+        "vscode://file/repo/main.rs",
+        "file"
+    ));
+    assert!(!matches_editor_file_url(
+        "file://server/share/main.rs",
+        "file"
+    ));
+    assert!(!matches_editor_file_url("https://example.com", "file"));
 }
 
 #[test]
@@ -121,19 +134,9 @@ fn trusted_file_interactions_keep_their_original_handler() {
     let mut link = TerminalHyperlink::web(0..4, "https://codex.invalid/viewer".to_string());
     link.retarget_to_trusted_file(&url);
     let terminal = link.terminal_destination().unwrap();
-    assert_eq!(
-        link.interaction_destination_from_terminal(terminal.clone()),
-        terminal
-    );
+    assert_eq!(link.interaction_destination(), Some(terminal.clone()));
     assert_eq!(
         link.reader_destination(false),
         Some(ReaderLink::External(terminal))
     );
-}
-
-#[test]
-fn native_file_urls_require_a_zed_terminal_and_opener() {
-    assert_eq!(terminal_editor_scheme("zed", true), "file");
-    assert_eq!(terminal_editor_scheme("zed", false), "zed");
-    assert_eq!(terminal_editor_scheme("vscode", true), "vscode");
 }
