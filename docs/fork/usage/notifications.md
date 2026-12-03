@@ -1,6 +1,6 @@
 # 桌面通知
 
-适用于工作区版本 `0.172.0` 中的 Codex CLI 交互界面。记录日期为 2026-12-02。
+适用于工作区版本 `0.173.0` 中的 Codex CLI 交互界面。记录日期为 2026-12-03。
 
 默认配置会在回合完成、请求审批或提问等事件前检查终端焦点。保持自动选择通知方式，或在 `config.toml` 中调整如下设置。
 
@@ -12,6 +12,8 @@ notification_condition = "unfocused"
 ```
 
 将 `notification_condition` 设为 `"always"` 可在终端获得焦点时也发送通知。显式指定 `"bel"`、`"osc9"` 或 `"osc777"` 可选择相应的终端通知方式。
+
+回合完成通知会先将回复中的 Markdown 转为纯文本，再合并空白并按原有的 200 字素限额截取摘要。摘要保留正文、代码内容、链接显示文字及图片替代文字，去除标题、强调、链接地址和代码围栏等格式语法；块和表格单元格之间以空格分隔。没有可显示正文时使用 `Agent turn complete`。此处理适用于原生和 OSC 通知；审批请求中的命令保留字面内容。
 
 | `auto` 下的本地会话 | 通知方式 |
 | --- | --- |
@@ -26,6 +28,7 @@ notification_condition = "unfocused"
 
 ```sh
 cargo test -p codex-tui --lib notifications::
+cargo test -p codex-tui --lib chatwidget::notifications::tests::
 ```
 
 通知后端负责自动选择传输方式，系统通知模块负责后台发送。[TUI 通知后端](../../../codex-rs/tui/src/notifications/mod.rs) · [系统通知发送](../../../codex-rs/tui/src/notifications/native.rs)

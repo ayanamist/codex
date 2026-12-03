@@ -1,6 +1,10 @@
 //! Desktop notification coalescing for `ChatWidget`.
 
 use super::*;
+use pulldown_cmark::Event;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::TagEnd;
 
 impl ChatWidget {
     pub(super) fn notify(&mut self, notification: Notification) {
@@ -96,8 +100,30 @@ impl Notification {
     }
 
     pub(super) fn agent_turn_preview(response: &str) -> Option<String> {
+        // Parse the complete response before truncating so links and other markup
+        // remain balanced. Notification bodies display text rather than Markdown.
+        let mut plain = String::new();
+        let options =
+            Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+        for event in Parser::new_ext(response, options) {
+            match event {
+                Event::Text(text) | Event::Code(text) => plain.push_str(&text),
+                Event::SoftBreak | Event::HardBreak | Event::Rule => plain.push(' '),
+                Event::End(
+                    TagEnd::Paragraph
+                    | TagEnd::Heading(_)
+                    | TagEnd::BlockQuote
+                    | TagEnd::CodeBlock
+                    | TagEnd::Item
+                    | TagEnd::TableCell
+                    | TagEnd::TableHead
+                    | TagEnd::TableRow,
+                ) => plain.push(' '),
+                _ => {}
+            }
+        }
         let mut normalized = String::new();
-        for part in response.split_whitespace() {
+        for part in plain.split_whitespace() {
             if !normalized.is_empty() {
                 normalized.push(' ');
             }
@@ -129,3 +155,7 @@ impl Notification {
 }
 
 const AGENT_NOTIFICATION_PREVIEW_GRAPHEMES: usize = 200;
+
+#[cfg(test)]
+#[path = "notifications_tests.rs"]
+mod tests;
