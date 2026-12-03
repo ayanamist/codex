@@ -99,22 +99,3 @@ async fn owned_clear_resets_navigation_and_retains_one_fresh_header() -> Result<
     tui.set_owned_screen(/*owned*/ false)?;
     Ok(())
 }
-
-#[cfg(target_os = "linux")]
-#[test]
-fn editor_file_commands_use_system_uri_handler() {
-    for url in [
-        "file:///home/user/Guide%20%231.md:42:3",
-        "file:///home/user/%E4%B8%AD%E6%96%87.rs:7:1",
-        "file:///home/user/main.rs",
-        "vscode://file/home/user/main.rs:42:3",
-    ] {
-        let command = editor_file_command(url);
-        let command = command.as_std();
-        assert_eq!(command.get_program(), "xdg-open");
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            vec![std::ffi::OsStr::new(url)]
-        );
-    }
-}

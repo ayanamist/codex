@@ -454,7 +454,6 @@ impl App {
                 let _ = tui.set_mouse_capture(tui::MouseCapture::Inherit);
             }
             let completed_copy = result?;
-            let editor_url = t.take_editor_url();
             let thread_link = t.pending_thread_link.take();
             let close_overlay = t.is_done() || thread_link.is_some();
             let select_mode_closed = was_select_mode && (!t.is_select_mode() || close_overlay);
@@ -484,9 +483,6 @@ impl App {
                 if select_exit_key.is_some() {
                     self.backtrack.pending_select_exit_key = None;
                 }
-            }
-            if let Some(url) = editor_url {
-                self.open_transcript_link(url);
             }
             if close_overlay {
                 self.close_transcript_overlay(tui);

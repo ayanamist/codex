@@ -7937,8 +7937,6 @@
       "oneOf": [
         {
           "enum": [
-            "auto",
-            "zed",
             "vscode",
             "vscode-insiders",
             "windsurf",
@@ -8980,7 +8978,7 @@
           "$ref": "#/definitions/UriBasedFileOpener"
         }
       ],
-      "description": "External editor for file citations when the TUI document viewer is unavailable. Defaults to automatic detection from TERM_PROGRAM."
+      "description": "Optional URI-based file opener. If set, citations to files in the model output will be hyperlinked using the specified URI scheme."
     },
     "forced_chatgpt_workspace_id": {
       "allOf": [
