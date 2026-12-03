@@ -192,6 +192,13 @@ sets it according to `--remote-control` (disabled when omitted).
 `stop` sends a graceful termination request first, then force-terminates the
 process after the configured grace window if it is still alive.
 
+On Unix, replacing the updater's process image preserves its parenthood of
+existing app-server processes. At startup the updater snapshots those children
+and waits for each independently, including exited children whose PID records
+have already been replaced. This prevents zombies accumulating across updates
+or external daemon restarts. The waiters do not signal running children or
+collect exit statuses belonging to processes launched after the snapshot.
+
 All mutating lifecycle commands are serialized per `CODEX_HOME`, so a concurrent
 `start`, `restart`, `enable-remote-control`, `disable-remote-control`, `stop`,
 or `bootstrap` does not race another in-flight lifecycle operation.

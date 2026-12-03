@@ -46,6 +46,9 @@ mod manual_update;
 #[path = "migration.rs"]
 mod migration;
 
+#[cfg(unix)]
+mod inherited_children;
+
 pub(crate) async fn request_manual_update(
     daemon: &Daemon,
     http_client_factory: HttpClientFactory,
@@ -81,6 +84,8 @@ pub(crate) async fn run(
     restore_release: Option<String>,
 ) -> Result<()> {
     let daemon = Daemon::from_environment()?;
+    #[cfg(unix)]
+    inherited_children::reap()?;
     crate::backend::stderr_log::start(daemon.update_pid_file.with_extension("stderr.log"));
     let http = RouteAwareClientPool::new_without_request_logging(
         http_client_factory,
