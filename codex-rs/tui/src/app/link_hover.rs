@@ -28,6 +28,25 @@ use crate::tui::PointerShape;
 use crate::tui::Tui;
 use crate::tui::TuiEvent;
 
+/// VS Code can both activate an OSC 8 link and forward its modified mouse event.
+/// Consume that event before any widget can launch the same destination again.
+pub(super) fn terminal_owns_modified_link_click(
+    mouse: MouseEvent,
+    buf: &Buffer,
+    vscode: bool,
+) -> bool {
+    vscode
+        && matches!(
+            mouse.kind,
+            crossterm::event::MouseEventKind::Down(Left) | Up(Left)
+        )
+        && mouse
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
+        && buf.area.contains(Position::new(mouse.column, mouse.row))
+        && painted_link_area(buf, Position::new(mouse.column, mouse.row)).is_some()
+}
+
 impl App {
     pub(super) fn observe_pointer(&self, tui: &mut Tui, event: &TuiEvent) {
         let previous = tui.link_hover.mouse;
@@ -304,6 +323,56 @@ pub(super) fn paint_hover_foreground(area: Rect, buf: &mut Buffer) {
             && let Some(foreground) = crate::style::hover_foreground(cell.fg, cell.bg)
         {
             cell.set_fg(foreground);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::MouseEventKind::Down;
+
+    #[test]
+    fn vscode_modified_native_links_have_one_owner() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+        buf[(1, 0)].set_symbol(&crate::terminal_hyperlinks::osc8_hyperlink(
+            "https://example.com",
+            "界",
+        ));
+        buf[(1, 0)].set_diff_option(CellDiffOption::ForcedWidth(
+            std::num::NonZeroU16::new(2).unwrap(),
+        ));
+        for kind in [Down(Left), Up(Left)] {
+            for modifiers in [KeyModifiers::CONTROL, KeyModifiers::SUPER] {
+                for column in [1, 2] {
+                    let mouse = MouseEvent {
+                        kind,
+                        modifiers,
+                        column,
+                        row: 0,
+                    };
+                    assert!(terminal_owns_modified_link_click(mouse, &buf, true));
+                    assert!(!terminal_owns_modified_link_click(mouse, &buf, false));
+                    assert!(!terminal_owns_modified_link_click(
+                        MouseEvent {
+                            modifiers: KeyModifiers::NONE,
+                            ..mouse
+                        },
+                        &buf,
+                        true
+                    ));
+                    assert!(!terminal_owns_modified_link_click(
+                        MouseEvent { column: 0, ..mouse },
+                        &buf,
+                        true
+                    ));
+                    assert!(!terminal_owns_modified_link_click(
+                        MouseEvent { column: 8, ..mouse },
+                        &buf,
+                        true
+                    ));
+                }
+            }
         }
     }
 }

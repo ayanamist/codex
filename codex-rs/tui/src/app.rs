@@ -931,6 +931,15 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         self.observe_pointer(tui, &event);
+        if let TuiEvent::Mouse(mouse) = &event
+            && link_hover::terminal_owns_modified_link_click(
+                *mouse,
+                tui.terminal.previous_buffer(),
+                crate::tui::running_in_vscode_terminal(),
+            )
+        {
+            return Ok(AppRunControl::Continue);
+        }
         if Box::pin(sidebar_close::handle(self, tui, app_server, &event)).await {
             return Ok(AppRunControl::Continue);
         }

@@ -11,6 +11,7 @@
 | [Skill 配置](usage/skills.md) | 启用或禁用 skill，控制自动调用，设置全局和工作区规则 | skills、`skills.config`、`projects`、调用策略 |
 | [Linux 沙箱目录清理](usage/linux-sandbox.md) | 了解临时空目录、自动恢复条件和保留边界 | Linux、bubblewrap、空目录、异常退出 |
 | [桌面通知](usage/notifications.md) | 在 VS Code、Windows Terminal 和 WSL 中接收系统通知，调节发送条件并测试 | TUI、Windows Toast、WSL、`notification_method`、`notification_condition` |
+| [终端链接](usage/terminal-links.md) | 普通点击、拖选与 VS Code 修饰键点击的事件归属 | OSC 8、Ctrl 点击、URL、VS Code |
 
 ## 维护参考
 
