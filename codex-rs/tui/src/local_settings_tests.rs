@@ -602,3 +602,18 @@ async fn screen_reader_default_yields_to_preferences_on_reload() -> anyhow::Resu
     }
     Ok(())
 }
+
+#[test]
+fn file_opener_is_a_reloadable_client_preference() -> anyhow::Result<()> {
+    use codex_config::types::UriBasedFileOpener;
+    let home = AbsolutePathBuf::current_dir()?;
+    let layers = ConfigLayerStack::default();
+    let initial = LocalSettings::from_layers(&home, &layers)?;
+    assert_eq!(initial.file_opener, UriBasedFileOpener::VsCode);
+    let layers = layers.with_session_config(toml::from_str("file_opener = 'none'")?)?;
+    assert_eq!(
+        initial.reloaded(&layers)?.file_opener,
+        UriBasedFileOpener::None
+    );
+    Ok(())
+}

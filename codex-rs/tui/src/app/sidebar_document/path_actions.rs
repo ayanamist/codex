@@ -141,15 +141,19 @@ impl PathActions {
         width: u16,
         max_rows: usize,
         frames: &FrameRequester,
-        available: [bool; 2],
+        available: [bool; 3],
         focus: HintFocus,
     ) -> Vec<Line<'static>> {
         // The first base hint is close or clear highlight. Navigation can overflow.
         let mut base = base.into_iter();
-        let path_hints = [Hint::key("c", "copy path"), Hint::key("p", "show path")]
-            .into_iter()
-            .zip(available)
-            .filter_map(|(hint, available)| available.then_some(hint));
+        let path_hints = [
+            Hint::key("c", "copy path"),
+            Hint::key("p", "show path"),
+            Hint::key("e", "open editor"),
+        ]
+        .into_iter()
+        .zip(available)
+        .filter_map(|(hint, available)| available.then_some(hint));
         let hints = base
             .next()
             .into_iter()

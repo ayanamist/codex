@@ -553,6 +553,10 @@ impl App {
                                     .divider_drag
                                     .is_some_and(super::side_pane::DividerDrag::is_live_preview),
                                 image_protocol: sidebar_image_protocol,
+                                editor_enabled: self.local_settings.file_opener
+                                    != codex_config::types::UriBasedFileOpener::None
+                                    && self.app_server_target.thread_params_mode()
+                                        == crate::ThreadParamsMode::Embedded,
                             },
                         ) && hint_focus.is_active()
                         {

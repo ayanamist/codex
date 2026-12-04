@@ -4,6 +4,7 @@ mod diff;
 pub(super) mod footer;
 pub(super) mod model_read;
 mod open_error;
+mod opener;
 mod path_actions;
 mod watch;
 
@@ -108,6 +109,7 @@ pub(super) struct DocumentRenderOptions<'a> {
     pub(super) resize_hint: Option<&'a str>,
     pub(super) hint_focus: HintFocus,
     pub(super) image_protocol: Option<ImageProtocol>,
+    pub(super) editor_enabled: bool,
 }
 
 const MAX_MODEL_DOCUMENTS: usize = 8;
@@ -236,6 +238,14 @@ impl Document {
             State::Ready { view, .. } => self.link.is_none() && !view.has_active_interaction(),
             _ => true,
         }
+    }
+
+    fn editor_key(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
+        key.kind == KeyEventKind::Press
+            && crate::key_hint::plain(KeyCode::Char('e')).is_press(key)
+            && self.path_actions.scroll.is_none()
+            && self.path_actions_available()
+            && footer::key_available(keymap)(KeyCode::Char('e'))
     }
 
     pub(super) fn is_select_mode(&self) -> bool {
@@ -466,6 +476,7 @@ impl Document {
             hint_focus,
             resize_preview,
             image_protocol,
+            editor_enabled,
         } = options;
         let buf = &mut *frame.buffer;
         let [_, area] = side_pane::tab_and_body(panel);
@@ -500,6 +511,7 @@ impl Document {
             body.height -= 1;
         }
         let path_actions_available = self.path_actions_available() && body.height > 2;
+        let editor_available = editor_enabled && self.editor_key(KeyCode::Char('e').into(), keymap);
         if !matches!(self.state, State::Ready { .. }) {
             let close = || {
                 Hint::key(
@@ -536,7 +548,7 @@ impl Document {
                         body.width,
                         usize::from(max_rows),
                         frames,
-                        [true; 2],
+                        [true, true, editor_available],
                         hint_focus,
                     )
                 } else {
@@ -640,7 +652,11 @@ impl Document {
                                 body.width,
                                 max_rows,
                                 frames,
-                                ['c', 'p'].map(|ch| available(KeyCode::Char(ch))),
+                                [
+                                    available(KeyCode::Char('c')),
+                                    available(KeyCode::Char('p')),
+                                    editor_available,
+                                ],
                                 hint_focus,
                             )
                             .into()
@@ -999,6 +1015,43 @@ impl App {
         let focused = self.panel_focus() == Some(PaneFocus::Sidebar);
         let panel = self.conversation_frame.panel_area();
         let parent = self.sidebar_parent();
+        if focused
+            && let TuiEvent::Key(key) = event
+            && let Some(doc) = self.focused_document()
+            && doc.backend == server.backend_id()
+            && doc.editor_key(*key, &self.keymap)
+        {
+            let path = doc.path.clone();
+            let location = doc.location;
+            let DocumentSource::File { thread, .. } = doc.source else {
+                return true;
+            };
+            let result = async {
+                if server.thread_params_mode() != crate::ThreadParamsMode::Embedded {
+                    return Err(eyre!(
+                        "Opening server files in a local editor is not supported"
+                    ));
+                }
+                let cwd = self
+                    .thread_cwd(thread)
+                    .await
+                    .or_else(|| {
+                        (self.chat_widget.thread_id() == Some(thread))
+                            .then(|| self.chat_widget.session_cwd().clone())
+                    })
+                    .ok_or_else(|| {
+                        eyre!("The source conversation's working directory is unavailable")
+                    })?;
+                opener::open(self.local_settings.file_opener, &path, &cwd, location).await
+            }
+            .await;
+            if let Err(error) = result {
+                self.chat_widget
+                    .add_error_message(format!("Failed to open file in editor: {error}"));
+            }
+            tui.frame_requester().schedule_frame();
+            return true;
+        }
         let Some(pane) = self.sidebars.get_mut(&parent) else {
             return false;
         };

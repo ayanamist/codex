@@ -24,6 +24,7 @@ pub(crate) struct LocalSettings {
     pub(crate) tui: Tui,
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
+    pub(crate) file_opener: codex_config::types::UriBasedFileOpener,
     pub(crate) notices: Notice,
     pub(crate) custom_notification_filters: bool,
     pub(crate) codex_home: AbsolutePathBuf,
@@ -63,6 +64,9 @@ impl LocalSettings {
             ),
             tui,
             history: config.history.clone().unwrap_or_default(),
+            file_opener: config
+                .file_opener
+                .unwrap_or(codex_config::types::UriBasedFileOpener::VsCode),
             notices: config.notice.clone().unwrap_or_default(),
             custom_notification_filters: custom_notification_filters(&bootstrap.config_layer_stack),
             user_config_path: bootstrap
