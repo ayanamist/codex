@@ -93,7 +93,7 @@ pub struct NativeBackend {
 
 impl NativeBackend {
     pub(super) fn detect(terminal: TerminalName) -> Option<Self> {
-        if crate::clipboard_copy::is_ssh_session() {
+        if crate::terminal_capabilities::is_ssh_session() {
             return None;
         }
         let host = NotificationHost::detect();
@@ -103,7 +103,7 @@ impl NativeBackend {
                 // The WSL shell can be missing TERM_PROGRAM even inside VS Code.
                 (host == NotificationHost::Wsl
                     && terminal == TerminalName::Unknown
-                    && crate::tui::detect_vscode_terminal() == crate::tui::VscodeDetection::VsCode)
+                    && crate::terminal_capabilities::running_in_vscode_terminal())
                     .then_some(NativeTransport::WindowsToast)
             })?;
         Some(Self {

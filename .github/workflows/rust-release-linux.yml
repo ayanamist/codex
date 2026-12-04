@@ -131,6 +131,8 @@ jobs:
       - name: Build the Codex CLI and standalone executor
         id: compile
         working-directory: codex-rs
+        env:
+          CODEX_BUNDLED_STATSIG_CLIENT_KEY: ${{ vars.CODEX_STATSIG_CLIENT_KEY }}
         run: |
           cargo build --locked --release --timings \
             -p codex-cli -p codex-exec-server-cli \

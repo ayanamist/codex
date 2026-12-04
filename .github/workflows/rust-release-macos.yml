@@ -126,6 +126,8 @@ jobs:
             --env-file "$GITHUB_ENV"
       - name: Build the fork executable
         working-directory: codex-rs
+        env:
+          CODEX_BUNDLED_STATSIG_CLIENT_KEY: ${{ vars.CODEX_STATSIG_CLIENT_KEY }}
         run: |
           cargo build --locked --release --timings \
             -p ${{ matrix.package }} --bin ${{ matrix.binary }} --target "$TARGET"
