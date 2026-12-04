@@ -1,4 +1,4 @@
-//! Desktop notifications for local integrated terminals.
+//! Desktop notifications for local Windows Terminal sessions.
 
 use std::io;
 use std::process::Command;
@@ -17,8 +17,6 @@ const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 5);
 enum NotificationHost {
     Windows,
     Wsl,
-    MacOs,
-    LinuxDesktop,
     Other,
 }
 
@@ -26,16 +24,8 @@ impl NotificationHost {
     fn detect() -> Self {
         if cfg!(windows) {
             Self::Windows
-        } else if cfg!(target_os = "macos") {
-            Self::MacOs
         } else if cfg!(target_os = "linux") && codex_utils_path::is_wsl() {
             Self::Wsl
-        } else if cfg!(target_os = "linux")
-            && ["DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY"]
-                .into_iter()
-                .any(has_env)
-        {
-            Self::LinuxDesktop
         } else {
             Self::Other
         }
@@ -45,8 +35,6 @@ impl NotificationHost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeTransport {
     WindowsToast,
-    MacOsNotification,
-    LinuxNotification,
 }
 
 impl NativeTransport {
@@ -56,17 +44,14 @@ impl NativeTransport {
         windows_terminal_session: bool,
     ) -> Option<Self> {
         match (host, terminal) {
-            (
-                NotificationHost::Windows | NotificationHost::Wsl,
-                TerminalName::VsCode | TerminalName::WindowsTerminal,
-            ) => Some(Self::WindowsToast),
+            (NotificationHost::Windows | NotificationHost::Wsl, TerminalName::WindowsTerminal) => {
+                Some(Self::WindowsToast)
+            }
             (NotificationHost::Windows | NotificationHost::Wsl, TerminalName::Unknown)
                 if windows_terminal_session =>
             {
                 Some(Self::WindowsToast)
             }
-            (NotificationHost::MacOs, TerminalName::VsCode) => Some(Self::MacOsNotification),
-            (NotificationHost::LinuxDesktop, TerminalName::VsCode) => Some(Self::LinuxNotification),
             _ => None,
         }
     }
@@ -79,8 +64,6 @@ impl NativeTransport {
             .collect();
         match self {
             Self::WindowsToast => windows_toast(&message).await,
-            Self::MacOsNotification => macos_notification(&message).await,
-            Self::LinuxNotification => linux_notification(&message).await,
         }
     }
 }
@@ -98,14 +81,7 @@ impl NativeBackend {
         }
         let host = NotificationHost::detect();
         let windows_terminal_session = has_env("WT_SESSION") || has_env("WT_PROFILE_ID");
-        let transport = NativeTransport::for_terminal(host, terminal, windows_terminal_session)
-            .or_else(|| {
-                // The WSL shell can be missing TERM_PROGRAM even inside VS Code.
-                (host == NotificationHost::Wsl
-                    && terminal == TerminalName::Unknown
-                    && crate::terminal_capabilities::running_in_vscode_terminal())
-                    .then_some(NativeTransport::WindowsToast)
-            })?;
+        let transport = NativeTransport::for_terminal(host, terminal, windows_terminal_session)?;
         Some(Self {
             transport,
             worker: None,
@@ -215,28 +191,17 @@ async fn windows_toast(message: &str) -> io::Result<()> {
         command
     };
     command
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+        ])
         .arg(encoded_script);
     if let Some(directory) = executable.parent() {
         command.current_dir(directory);
     }
     run_notifier(command, "Windows PowerShell", Some(message)).await
-}
-
-async fn macos_notification(message: &str) -> io::Result<()> {
-    let mut command = Command::new("/usr/bin/osascript");
-    command
-        .args([
-            "-e",
-            "on run argv",
-            "-e",
-            "display notification (item 1 of argv) with title \"Codex\"",
-            "-e",
-            "end run",
-            "--",
-        ])
-        .arg(message);
-    run_notifier(command, "osascript", /*input*/ None).await
 }
 
 async fn run_notifier(mut command: Command, program: &str, input: Option<&str>) -> io::Result<()> {
@@ -264,59 +229,6 @@ async fn run_notifier(mut command: Command, program: &str, input: Option<&str>) 
     } else {
         Err(io::Error::other(format!("{program} exited with {status}")))
     }
-}
-
-#[cfg(target_os = "linux")]
-async fn linux_notification(message: &str) -> io::Result<()> {
-    let service = "org.freedesktop.Notifications";
-    let connection = zbus::Connection::session().await.map_err(io::Error::other)?;
-    let proxy = zbus::Proxy::new(&connection, service, "/org/freedesktop/Notifications", service)
-        .await
-        .map_err(io::Error::other)?;
-    let capabilities: Vec<String> = proxy
-        .call("GetCapabilities", &())
-        .await
-        .map_err(io::Error::other)?;
-    let body: std::borrow::Cow<'_, str> = if capabilities
-        .iter()
-        .any(|capability| capability == "body-markup")
-    {
-        std::borrow::Cow::Owned(
-            message
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;"),
-        )
-    } else {
-        std::borrow::Cow::Borrowed(message)
-    };
-    let actions: &[&str] = &[];
-    let hints = std::collections::HashMap::<&str, zbus::zvariant::Value<'_>>::new();
-    let _: u32 = proxy
-        .call(
-            "Notify",
-            &(
-                "Codex",
-                0_u32,
-                "",
-                "Codex",
-                body.as_ref(),
-                actions,
-                hints,
-                -1_i32,
-            ),
-        )
-        .await
-        .map_err(io::Error::other)?;
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn linux_notification(_message: &str) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "D-Bus notifications require Linux",
-    ))
 }
 
 #[cfg(test)]

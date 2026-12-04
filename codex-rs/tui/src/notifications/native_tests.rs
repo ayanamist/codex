@@ -4,46 +4,33 @@ use codex_terminal_detection::TerminalName;
 use pretty_assertions::assert_eq;
 
 #[test]
-fn windows_and_wsl_integrated_terminals_use_windows_toasts() {
+fn windows_terminal_uses_windows_toasts_on_windows_and_wsl() {
     for host in [NotificationHost::Windows, NotificationHost::Wsl] {
-        for terminal in [TerminalName::VsCode, TerminalName::WindowsTerminal] {
+        for (terminal, windows_terminal_session) in [
+            (TerminalName::WindowsTerminal, false),
+            (TerminalName::Unknown, true),
+        ] {
             assert_eq!(
-                NativeTransport::for_terminal(host, terminal, /*windows_terminal_session*/ false),
+                NativeTransport::for_terminal(host, terminal, windows_terminal_session),
                 Some(NativeTransport::WindowsToast)
             );
         }
-        assert_eq!(
-            NativeTransport::for_terminal(
-                host,
-                TerminalName::Unknown,
-                /*windows_terminal_session*/ true,
-            ),
-            Some(NativeTransport::WindowsToast)
-        );
     }
 }
 
 #[test]
-fn vscode_uses_the_local_desktop_transport() {
-    for (host, expected) in [
-        (
-            NotificationHost::MacOs,
-            Some(NativeTransport::MacOsNotification),
-        ),
-        (
-            NotificationHost::LinuxDesktop,
-            Some(NativeTransport::LinuxNotification),
-        ),
-        (NotificationHost::Other, None),
+fn vscode_never_uses_native_notifications() {
+    for host in [
+        NotificationHost::Windows,
+        NotificationHost::Wsl,
+        NotificationHost::Other,
     ] {
-        assert_eq!(
-            NativeTransport::for_terminal(
-                host,
-                TerminalName::VsCode,
-                /*windows_terminal_session*/ false,
-            ),
-            expected
-        );
+        for windows_terminal_session in [false, true] {
+            assert_eq!(
+                NativeTransport::for_terminal(host, TerminalName::VsCode, windows_terminal_session),
+                None
+            );
+        }
     }
 }
 
@@ -52,8 +39,8 @@ fn windows_terminal_marker_does_not_override_a_known_terminal_or_non_windows_hos
     for (host, terminal) in [
         (NotificationHost::Wsl, TerminalName::WezTerm),
         (NotificationHost::Windows, TerminalName::Ghostty),
-        (NotificationHost::LinuxDesktop, TerminalName::Unknown),
-        (NotificationHost::LinuxDesktop, TerminalName::WindowsTerminal),
+        (NotificationHost::Other, TerminalName::Unknown),
+        (NotificationHost::Other, TerminalName::WindowsTerminal),
     ] {
         assert_eq!(
             NativeTransport::for_terminal(host, terminal, /*windows_terminal_session*/ true),
