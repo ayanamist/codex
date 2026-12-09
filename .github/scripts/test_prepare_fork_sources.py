@@ -135,6 +135,16 @@ let value: &'static str = env!("CARGO_PKG_VERSION");
         self.assertIn('VERSION = version()', transformed)
         self.assertIn('use_value(VERSION)', transformed)
 
+    def test_local_version_capture_in_format_args_is_adapted(self):
+        source = (
+            'fn summary() { const VERSION: &str = env!("CARGO_PKG_VERSION"); '
+            'output.stderr(format_args!("OpenAI Codex v{VERSION}")); }'
+        )
+        source = prep.version_reads(source)
+        edits, symbols = prep.constants(source)
+        transformed = prep.consumers(source, edits, symbols)
+        self.assertIn('format_args!("OpenAI Codex v{VERSION}", VERSION = version())', transformed)
+
     def test_unsupported_version_shapes_fail(self):
         for source in ['env!("CARGO_PKG_VERSION_PRE")', 'env!(concat!("CARGO_PKG_", "VERSION"))']:
             with self.subTest(source=source), self.assertRaises(ValueError):

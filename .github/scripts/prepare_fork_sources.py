@@ -21,7 +21,7 @@ RAW = re.compile(r'(?:br|cr|r)(#*)"')
 QUOTED = re.compile(r'(?:b|c)?"')
 WORD = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")
-FORMAT_MACROS = {"format", "print", "println", "eprint", "eprintln", "write", "writeln", "panic", "assert", "assert_eq", "assert_ne"}
+FORMAT_MACROS = {"format", "format_args", "print", "println", "eprint", "eprintln", "write", "writeln", "panic", "assert", "assert_eq", "assert_ne"}
 
 
 @dataclass
