@@ -760,7 +760,7 @@ impl App {
             && tui.is_terminal_focused()
             && self.overlay.is_none()
             && self.conversation_frame.panel_area().is_some();
-        for (owner, pane) in &mut self.sidebars {
+        for (owner, pane) in &mut self.threads.sidebars {
             pane.cancel_hidden_document_primary(visible && *owner == parent);
         }
     }
@@ -907,6 +907,7 @@ impl App {
         }
         if matches!(origin, DocumentOrigin::Model { .. })
             && self
+                .threads
                 .sidebars
                 .values()
                 .flat_map(|pane| pane.documents.values())
@@ -1052,7 +1053,7 @@ impl App {
             tui.frame_requester().schedule_frame();
             return true;
         }
-        let Some(pane) = self.sidebars.get_mut(&parent) else {
+        let Some(pane) = self.threads.sidebars.get_mut(&parent) else {
             return false;
         };
         let Some(SidebarContent::Document(id)) = pane.visible_content() else {

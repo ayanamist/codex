@@ -1,4 +1,4 @@
-use super::tests::TestFileSystem;
+use super::test_support::TestFileSystem;
 use super::*;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
