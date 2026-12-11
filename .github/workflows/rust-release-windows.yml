@@ -2,6 +2,8 @@ name: rust-release-windows
 
 # Upstream rust-v0.173.0 adds libdeflate compression for npm artifacts.
 # This workflow publishes native packages only; there is no npm artifact step.
+# Upstream rust-v0.177.1 changes musl runners and adds a QEMU CPU smoke check.
+# Those Linux musl-only steps do not apply to this platform.
 
 on:
   push:
