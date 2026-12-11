@@ -49,8 +49,8 @@ pub(crate) use image_protocol::PetImageUnsupportedReason;
 pub(crate) use image_protocol::detect_pet_image_support;
 pub(crate) use image_protocol::kitty_delete_image;
 pub(crate) use image_protocol::kitty_move_image;
+pub(crate) use image_protocol::kitty_transmit_png_bytes;
 pub(crate) use image_protocol::kitty_transmit_png_file_with_id;
-pub(crate) use image_protocol::kitty_transmit_png_with_id;
 pub(crate) use picker::PET_PICKER_VIEW_ID;
 pub(crate) use picker::build_pet_picker_params;
 pub(crate) use preview::PetPickerPreviewState;
@@ -159,11 +159,21 @@ pub(crate) fn render_pet_picker_preview_image(
     )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct PetImageRenderState {
     last_sixel_clear_area: Option<SixelClearArea>,
     last_kitty_id: Option<u32>,
     spare_kitty_id: Option<u32>,
+}
+
+impl PetImageRenderState {
+    pub(crate) fn has_sixel_area(&self) -> bool {
+        self.last_sixel_clear_area.is_some()
+    }
+
+    pub(crate) fn forget_sixel_area(&mut self) {
+        self.last_sixel_clear_area = None;
+    }
 }
 
 fn render_pet_image(
@@ -311,6 +321,7 @@ mod tests {
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
+    use pretty_assertions::assert_eq;
 
     use super::image_protocol::ImageProtocol;
     use super::*;
@@ -410,7 +421,6 @@ mod tests {
         let frame = dir.path().join("frame.png");
         std::fs::write(&frame, b"png").unwrap();
         let path = frame.canonicalize().unwrap();
-        let payload = STANDARD.encode(path.to_string_lossy().as_bytes());
         let request = AmbientPetDraw {
             frame,
             protocol: ImageProtocol::KittyLocalFile,
@@ -428,10 +438,19 @@ mod tests {
         render_ambient_pet_image(&mut output, &mut state, Some(request)).unwrap();
 
         let output = String::from_utf8(output).unwrap();
-        assert!(output.contains("a=d,d=I,i=49374,q=2;"));
         assert!(output.contains("\x1b[4;3H"));
-        let transmit = format!("\x1b_Ga=T,t=f,f=100,c=4,r=2,q=2,i=49374,C=1;{payload}\x1b\\");
-        assert!(output.contains(&transmit));
+        let mut commands = output
+            .split('\x1b')
+            .filter_map(|sequence| sequence.strip_prefix("_G"));
+        assert_eq!(commands.next(), Some("a=d,d=I,i=49374,q=2;"));
+        let image = commands.next().expect("image transmission");
+        let (options, payload) = image.split_once(';').unwrap();
+        assert_eq!(options, "a=T,t=f,f=100,c=4,r=2,q=2,i=49374,C=1");
+        assert_eq!(
+            STANDARD.decode(payload).unwrap(),
+            path.to_string_lossy().as_bytes()
+        );
+        assert_eq!(commands.next(), None);
         assert!(output.contains("\x1b8"));
     }
 

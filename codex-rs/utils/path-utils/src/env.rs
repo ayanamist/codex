@@ -4,7 +4,8 @@
 pub fn is_wsl() -> bool {
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some()
+        if std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::env::var_os("WSL_INTEROP").is_some()
         {
             return true;
         }

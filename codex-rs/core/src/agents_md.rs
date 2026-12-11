@@ -33,11 +33,15 @@ use codex_file_system::FindUpErrorPolicy;
 use codex_file_system::MAX_METADATA_BATCH_BYTES;
 use codex_file_system::MAX_METADATA_BATCH_PROBES;
 use codex_file_system::find_nearest_ancestor_with_markers;
+use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
 use std::io;
+use std::time::Duration;
+use tokio::time::Instant;
+use tokio::time::timeout_at;
 use toml::Value as TomlValue;
 use tracing::error;
 
@@ -57,6 +61,9 @@ const PROJECT_DOC_BUDGET_GUIDANCE: &str = "Trim your project instructions to fit
 // transport when independent startup discovery runs concurrently.
 const MAX_CONCURRENT_ANCESTOR_PROBES: usize = 256;
 
+/// Discovery and reads share one deadline across all selected environments.
+const PROJECT_INSTRUCTIONS_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
 /// Checks whether the app-server workspace would supply project instructions.
 pub(crate) async fn has_project_instructions(config: &Config) -> io::Result<bool> {
     Ok(local_project_instructions(config).await?.is_some())
@@ -68,16 +75,26 @@ pub(crate) async fn local_project_instructions(
     if config.project_doc_max_bytes == 0 {
         return Ok(None);
     }
-    read_agents_md(
+    let selection = TurnEnvironmentSelection::new(
+        codex_protocol::protocol::TurnEnvironmentRequest {
+            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: PathUri::from_abs_path(&config.cwd),
+            workspace_roots: Vec::new(),
+            config: codex_protocol::protocol::EnvironmentConfigState::FromThread,
+        },
+        &[],
+    );
+    let loaded = read_agents_md(
         config,
         codex_exec_server::LOCAL_FS.as_ref(),
-        codex_exec_server::LOCAL_ENVIRONMENT_ID,
-        &PathUri::from_abs_path(&config.cwd),
+        &selection,
         config.project_doc_max_bytes,
         /*sandbox*/ None,
         &mut Vec::new(),
+        &mut None,
     )
-    .await
+    .await?;
+    Ok((!loaded.is_empty()).then_some(loaded))
 }
 
 /// Loads repository instructions across the selected environments.
@@ -92,6 +109,7 @@ pub(crate) async fn load_project_instructions(
     }
 
     let mut remaining = config.project_doc_max_bytes;
+    let deadline = Instant::now() + PROJECT_INSTRUCTIONS_TIMEOUT;
     for turn_environment in environments.turn_environments() {
         if remaining == 0 {
             warnings.push(format!(
@@ -108,24 +126,39 @@ pub(crate) async fn load_project_instructions(
             .file_system_sandbox_policy()
             .has_full_disk_read_access())
         .then(|| turn_environment.sandbox_context(/*additional_permissions*/ None));
-        match read_agents_md(
+        let mut current_file = None;
+        let load = read_agents_md(
             config,
             filesystem.as_ref(),
-            &turn_environment.selection.environment_id,
-            turn_environment.cwd(),
+            &turn_environment.selection,
             remaining,
             sandbox.as_ref(),
             warnings,
-        )
-        .await
-        {
-            Ok(Some(docs)) => {
+            &mut current_file,
+        );
+        // Handle the deadline before the best-effort policy for unsandboxed I/O errors.
+        let result = timeout_at(deadline, load).await.map_err(|_| {
+            let (action, path) = match current_file.as_ref() {
+                Some(path) => ("reading", path),
+                None => ("looking for project instructions from", turn_environment.cwd()),
+            };
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "Timed out after {}s {action} `{}` in environment `{}`. Check file access, make any cloud files available offline, and try again.",
+                    PROJECT_INSTRUCTIONS_TIMEOUT.as_secs(),
+                    path.inferred_native_path_string(),
+                    turn_environment.selection.environment_id
+                ),
+            )
+        })?;
+        match result {
+            Ok(docs) => {
                 for entry in docs.entries {
                     remaining = remaining.saturating_sub(entry.contents.len());
                     loaded.entries.push(entry);
                 }
             }
-            Ok(None) => {}
             Err(error) if sandbox.is_none() => {
                 error!(
                     environment_id = turn_environment.selection.environment_id,
@@ -147,22 +180,19 @@ pub(crate) async fn load_project_instructions(
     Ok(loaded)
 }
 
-/// Attempt to locate and load AGENTS.md documentation.
-///
-/// On success returns `Ok(Some(loaded))` where `loaded` contains every
-/// discovered doc. If no documentation file is found the function returns
-/// `Ok(None)`. Unexpected I/O failures bubble up as `Err` so callers can
-/// decide how to handle them.
+/// Loads project instructions for one environment, returning an empty collection if none are found.
 #[tracing::instrument(name = "agents_md.load", skip_all, fields(max_total = max_total))]
 async fn read_agents_md(
     config: &Config,
     fs: &dyn ExecutorFileSystem,
-    environment_id: &str,
-    cwd: &PathUri,
+    selection: &TurnEnvironmentSelection,
     max_total: usize,
     sandbox: Option<&FileSystemSandboxContext>,
     warnings: &mut Vec<String>,
-) -> io::Result<Option<LoadedAgentsMd>> {
+    current_file: &mut Option<PathUri>,
+) -> io::Result<LoadedAgentsMd> {
+    let environment_id = &selection.environment_id;
+    let cwd = &selection.cwd;
     let paths = agents_md_paths(config, cwd, fs, sandbox).await?;
     let mut remaining = max_total;
     let mut loaded = LoadedAgentsMd::default();
@@ -177,6 +207,7 @@ async fn read_agents_md(
             break;
         }
 
+        *current_file = Some(p.clone());
         let mut data = match fs.read_file(&p, ReadFileOptions::default(), sandbox).await {
             Ok(data) => data,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -203,7 +234,7 @@ async fn read_agents_md(
                 contents: text,
                 provenance: InstructionProvenance::Project {
                     source_path: p,
-                    environment_id: environment_id.to_string(),
+                    environment_id: environment_id.clone(),
                     cwd: cwd.clone(),
                 },
             });
@@ -211,11 +242,7 @@ async fn read_agents_md(
         }
     }
 
-    if loaded.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(loaded))
-    }
+    Ok(loaded)
 }
 
 /// Discovers AGENTS.md files from the project root to the current working

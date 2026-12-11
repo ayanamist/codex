@@ -8,7 +8,10 @@ use pulldown_cmark::TagEnd;
 
 impl ChatWidget {
     pub(super) fn notify(&mut self, notification: Notification) {
-        if !notification.allowed_for(&self.local_settings.tui.notification_settings.notifications) {
+        if !self.app_event_tx.view_focused()
+            || !notification
+                .allowed_for(&self.local_settings.tui.notification_settings.notifications)
+        {
             return;
         }
         if let Some(existing) = self.pending_notification.as_ref()

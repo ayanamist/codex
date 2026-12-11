@@ -15,14 +15,12 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
             .collect(),
     ))];
     app.render_owned_transcript(&mut tui, Size::new(/*width*/ 80, /*height*/ 24))?;
-    app.transcript_view
-        .scroll(&app.transcript_cells, /*rows*/ -20);
+    app.scroll_transcript(/*rows*/ -20);
     let area = Rect::new(
         /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 8,
     );
     let mut before = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut before, &app.transcript_cells);
+    app.render_transcript(area, &mut before);
     let escape = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
     let toggle = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE);
     assert!(app.should_handle_backtrack_esc(escape));
@@ -39,8 +37,7 @@ async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<
     assert!(!app.transcript_view.is_following());
     assert!(app.should_handle_backtrack_esc(escape));
     let mut after = ratatui::buffer::Buffer::empty(area);
-    app.transcript_view
-        .render(area, &mut after, &app.transcript_cells);
+    app.render_transcript(area, &mut after);
     assert_eq!(after, before);
 
     // Search and selection replace the help footer and keep their own first Escape.

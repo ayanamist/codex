@@ -21,10 +21,10 @@ mod managed_preferences_tests;
 mod managed_requirements;
 mod project_discovery;
 #[cfg(test)]
-mod project_mcp_tests;
-#[cfg(test)]
 #[path = "project_layers_tests.rs"]
 mod project_layers_tests;
+#[cfg(test)]
+mod project_mcp_tests;
 #[cfg(test)]
 #[path = "project_trust_tests.rs"]
 mod project_trust_tests;
@@ -104,6 +104,7 @@ pub use local::LocalTomlLayerStack;
 pub use local::load_local_config_layers;
 pub use managed_requirements::load_guardian_policy_snapshot;
 pub use managed_requirements::load_managed_requirements_state;
+pub use managed_requirements::load_managed_requirements_with_layers;
 
 /// Refreshes local managed preferences before enforcing policy in a long-lived process.
 pub async fn refresh_managed_preferences(overrides: &LoaderOverrides) -> std::io::Result<()> {
