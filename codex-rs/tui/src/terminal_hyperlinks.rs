@@ -4,6 +4,8 @@
 //! when text reaches a terminal buffer or scrollback writer so OSC 8 bytes never affect geometry.
 
 pub(crate) mod bidi;
+mod editor;
+pub(crate) use editor::set_file_opener;
 mod paragraph;
 mod source;
 
@@ -73,15 +75,15 @@ impl std::fmt::Debug for TerminalHyperlink {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum DestinationKind {
     Agent(codex_protocol::ThreadId),
     DotExchange,
     Web,
     /// A generated visualization, validated workspace artifact, or locally viewed image.
     TrustedFile,
-    /// A local document target used only by an enabled workspace transcript.
-    Document(Option<SourceLocation>),
+    /// Keep the source cwd for relative paths across replay and thread switches.
+    Document(Option<SourceLocation>, Option<std::sync::Arc<Path>>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -224,25 +226,27 @@ impl TerminalHyperlink {
         }
     }
 
-    pub(crate) fn document(columns: Range<usize>, link: FileLink) -> Self {
+    pub(crate) fn document(columns: Range<usize>, link: FileLink, cwd: Option<&Path>) -> Self {
         Self {
             columns,
             destination: link.path,
-            destination_kind: DestinationKind::Document(link.location),
+            destination_kind: DestinationKind::Document(link.location, cwd.map(Into::into)),
             markdown_source: None,
         }
     }
 
     pub(crate) fn is_document(&self) -> bool {
-        matches!(self.destination_kind, DestinationKind::Document(_))
+        matches!(self.destination_kind, DestinationKind::Document(..))
     }
 
     pub(crate) fn reader_destination(&self, documents: bool) -> Option<ReaderLink> {
-        if documents && let DestinationKind::Document(location) = self.destination_kind {
+        if documents && let DestinationKind::Document(location, _) = self.destination_kind {
             Some(ReaderLink::Document(FileLink {
                 path: self.destination.clone(),
                 location,
             }))
+        } else if self.is_document() {
+            None
         } else {
             self.terminal_destination().map(ReaderLink::External)
         }
@@ -252,7 +256,7 @@ impl TerminalHyperlink {
         Self {
             columns,
             destination: self.destination.clone(),
-            destination_kind: self.destination_kind,
+            destination_kind: self.destination_kind.clone(),
             markdown_source: self.markdown_source,
         }
     }
@@ -261,13 +265,16 @@ impl TerminalHyperlink {
         match self.destination_kind {
             DestinationKind::TrustedFile | DestinationKind::Agent(_) => None,
             DestinationKind::DotExchange => None,
-            DestinationKind::Document(_) | DestinationKind::Web => {
+            DestinationKind::Document(..) | DestinationKind::Web => {
                 self.reader_destination(/*documents*/ true)
             }
         }
     }
 
     pub(crate) fn interaction_destination(&self) -> Option<String> {
+        if self.is_document() {
+            return None;
+        }
         if self.destination_kind == DestinationKind::DotExchange {
             return Some(self.destination.clone());
         }
@@ -288,7 +295,10 @@ impl TerminalHyperlink {
 
     pub(crate) fn terminal_destination(&self) -> Option<String> {
         match self.destination_kind {
-            DestinationKind::Document(_) | DestinationKind::Agent(_) => None,
+            DestinationKind::Document(location, ref cwd) => {
+                editor::destination(&self.destination, cwd.as_deref(), location)
+            }
+            DestinationKind::Agent(_) => None,
             DestinationKind::DotExchange => None,
             DestinationKind::Web => web_destination(&self.destination),
             DestinationKind::TrustedFile => trusted_file_destination(&self.destination),

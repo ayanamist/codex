@@ -47,6 +47,7 @@ fn bare_link_styling_preserves_tabs_and_unicode() {
         Style::new().fg(accent_color()).underlined(),
         &|_| true,
         "",
+        None,
     );
     assert_eq!(
         line.line,

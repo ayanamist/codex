@@ -903,6 +903,13 @@ impl App {
             .side_retention_enabled(tui)
             .then(|| app_server.backend_id());
         self.transcript_view.document_links = self.document_preview_available(tui, app_server);
+        crate::terminal_hyperlinks::set_file_opener(
+            if app_server.thread_params_mode() == crate::ThreadParamsMode::Embedded {
+                self.local_settings.file_opener
+            } else {
+                codex_config::types::UriBasedFileOpener::None
+            },
+        );
         crate::markdown_render::preferences::set_document_links(
             self.transcript_view.document_links,
         );

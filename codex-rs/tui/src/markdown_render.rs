@@ -2512,7 +2512,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
         };
         if let Some(line) = line {
             let end = columns.measure(line, span_width);
-            let mut link = TerminalHyperlink::document(end - width..end, path);
+            let mut link = TerminalHyperlink::document(end - width..end, path, self.cwd.as_deref());
             link.markdown_source = Some(source);
             line.hyperlinks.push(link);
         }
@@ -2526,7 +2526,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
     fn document_label_span(&self, span: Span<'static>, path: FileLink) -> HyperlinkLine {
         let width = span_width(&span);
         let mut line = HyperlinkLine::new(Line::from(span));
-        let mut link = TerminalHyperlink::document(0..width, path);
+        let mut link = TerminalHyperlink::document(0..width, path, self.cwd.as_deref());
         link.markdown_source = self.link.as_ref().map(|link| link.source);
         line.hyperlinks.push(link);
         line
@@ -2840,6 +2840,7 @@ impl<'a, 'policy> Writer<'a, 'policy> {
                 self.styles.link,
                 self.is_hidden_link_destination,
                 self.input.get(..source).unwrap_or_default(),
+                self.cwd.as_deref(),
             )
         }
     }

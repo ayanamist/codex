@@ -25,6 +25,7 @@ pub(super) fn style_bare_links(
     link_style: Style,
     is_hidden_destination: &dyn Fn(&str) -> bool,
     prefix: &str,
+    cwd: Option<&std::path::Path>,
 ) -> HyperlinkLine {
     let mut line = annotate_web_urls_in_line(Line::from(span));
     let text = &line.line.spans[0].content;
@@ -38,7 +39,7 @@ pub(super) fn style_bare_links(
         let end = start + source_text_width(&text[range]);
         previous_byte = range.end;
         previous_column = end;
-        let mut link = TerminalHyperlink::document(start..end, file);
+        let mut link = TerminalHyperlink::document(start..end, file, cwd);
         link.markdown_source = Some(prefix.len() + range.start);
         line.hyperlinks.push(link);
     }

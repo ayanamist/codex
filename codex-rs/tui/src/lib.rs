@@ -2182,6 +2182,13 @@ async fn run_ratatui_app(
 
     let local_settings = local_settings.for_tui(&tui);
     crate::markdown_render::preferences::init(local_settings.tui.rendering);
+    crate::terminal_hyperlinks::set_file_opener(
+        if app_server_target.thread_params_mode() == crate::ThreadParamsMode::Embedded {
+            local_settings.file_opener
+        } else {
+            codex_config::types::UriBasedFileOpener::None
+        },
+    );
     crate::markdown_render::preferences::set_document_links(
         local_settings.workspace_enabled(&config)
             && app_server_target.thread_params_mode() != ThreadParamsMode::Cloud,

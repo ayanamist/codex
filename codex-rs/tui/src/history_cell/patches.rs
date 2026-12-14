@@ -370,6 +370,7 @@ impl HistoryCell for ImageGenerationHistoryCell {
                         path: path.to_string_lossy().into_owned(),
                         location: None,
                     },
+                    None,
                 ));
         }
         lines
@@ -386,6 +387,7 @@ impl HistoryCell for ImageGenerationHistoryCell {
                 path: path.to_string_lossy().into_owned(),
                 location: None,
             },
+            None,
         ));
         vec![line]
     }
