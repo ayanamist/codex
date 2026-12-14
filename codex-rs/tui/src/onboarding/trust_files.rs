@@ -1,7 +1,8 @@
 //! Read-only inspection of the local files behind a folder trust prompt.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::KeyCode;
@@ -22,11 +23,17 @@ use super::trust_directory::TrustDirectorySelection;
 use super::trust_directory::TrustDirectoryWidget;
 use crate::bottom_pane::picker_option_row;
 use crate::bottom_pane::render_menu_surface;
+use crate::history_cell::HistoryCell;
+use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::sanitize_user_text;
+use crate::keymap::PagerKeymap;
+use crate::keymap::RuntimeKeymap;
+use crate::keymap::START_TRANSCRIPT_SELECTION;
 use crate::legacy_core::config::ProjectTrustFile;
 use crate::legacy_core::config::ProjectTrustFileKind;
 use crate::render::renderable::Renderable as _;
 use crate::text_formatting::center_truncate_path;
+use crate::transcript_view::TranscriptView;
 
 const PREVIEW_BYTES: usize = 128 * 1024;
 
@@ -35,10 +42,63 @@ pub(super) struct TrustFiles {
     pub(super) entries: Vec<ProjectTrustFile>,
     selected: usize,
     pending: bool,
-    preview: Option<String>,
-    row: usize,
-    column: u16,
-    visible_rows: Cell<usize>,
+    preview: Option<Box<Preview>>,
+}
+
+struct Preview {
+    view: RefCell<TranscriptView>,
+    cells: [Arc<dyn HistoryCell>; 1],
+    line_starts: Vec<usize>,
+    pager: PagerKeymap,
+}
+
+impl Preview {
+    fn new(path: &Path, text: &str) -> Self {
+        // Show the source even for Markdown so comments and link destinations stay visible.
+        let language = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default();
+        let lines = crate::render::highlight::highlight_code_to_lines(text, language);
+        let cells: [Arc<dyn HistoryCell>; 1] = [Arc::new(PlainHistoryCell::new(lines))];
+        let mut offset = 0;
+        let line_starts = text
+            .lines()
+            .map(|line| {
+                let start = offset;
+                offset += line.len() + 1;
+                start
+            })
+            .collect();
+        let mut view = TranscriptView::default();
+        view.show_follow_control = false;
+        view.document_links = false;
+        view.jump_to_offset(&cells, 0);
+        Self {
+            view: RefCell::new(view),
+            cells,
+            line_starts,
+            pager: RuntimeKeymap::defaults().pager,
+        }
+    }
+
+    fn render(&self, body: Rect, footer: Rect, buf: &mut Buffer) {
+        let mut view = self.view.borrow_mut();
+        // Onboarding has no background frame scheduler. Finish the bounded preview scan here.
+        while view.advance_search(&self.cells) {}
+        view.render_document(body, buf, &self.cells, &self.line_starts, None);
+        let hint = view
+            .search_footer(footer.width)
+            .map(|(line, _)| line)
+            .unwrap_or_else(|| {
+                if view.has_active_interaction() {
+                    Line::from("Ctrl+N/P next/prev · Esc clear".dim())
+                } else {
+                    Line::from("↑↓ scroll · / find · Esc back".dim())
+                }
+            });
+        hint.render(footer, buf);
+    }
 }
 
 impl TrustFiles {
@@ -48,49 +108,50 @@ impl TrustFiles {
     }
 
     pub(super) fn handle_preview_key(&mut self, event: KeyEvent) -> bool {
-        let Some(preview) = &self.preview else {
+        let Some(preview) = &mut self.preview else {
             return false;
         };
-        if event.modifiers.is_empty() && event.kind != KeyEventKind::Release {
-            match event.code {
-                KeyCode::Esc if event.kind == KeyEventKind::Press => self.preview = None,
-                KeyCode::Up => self.row = self.row.saturating_sub(1),
-                KeyCode::Down => {
-                    self.row = (self.row + 1).min(preview.lines().count().saturating_sub(1))
-                }
-                KeyCode::PageUp => self.row = self.row.saturating_sub(self.visible_rows.get()),
-                KeyCode::PageDown => {
-                    self.row = (self.row + self.visible_rows.get())
-                        .min(preview.lines().count().saturating_sub(1))
-                }
-                KeyCode::Left => self.column = self.column.saturating_sub(4),
-                KeyCode::Right => self.column = self.column.saturating_add(4),
-                KeyCode::Home => {
-                    self.row = 0;
-                    self.column = 0;
-                }
-                _ => {}
+        if event.kind == KeyEventKind::Release || START_TRANSCRIPT_SELECTION.is_press(event) {
+            return true;
+        }
+        let view = preview.view.get_mut();
+        if event.code == KeyCode::Esc && event.modifiers.is_empty() {
+            if event.kind != KeyEventKind::Press {
+                return true;
             }
+            if view.has_active_interaction() {
+                view.cancel_search();
+            } else {
+                self.preview = None;
+            }
+            return true;
+        }
+
+        if !view.is_search_editing() {
+            if event.code == KeyCode::Char('/') && event.modifiers.is_empty() {
+                view.begin_search();
+                return true;
+            }
+            if view.navigate_pager(event, &preview.cells, &preview.pager) {
+                return true;
+            }
+        }
+        if view.has_active_interaction() {
+            let _ = view.handle_key(event, &preview.cells);
         }
         true
     }
 
     pub(super) async fn open_pending(&mut self) {
         if std::mem::take(&mut self.pending) {
-            self.row = 0;
-            self.column = 0;
-            self.preview = Some(
-                match tokio::time::timeout(
-                    Duration::from_secs(3),
-                    read_preview(&self.entries[self.selected].path),
-                )
-                .await
-                {
-                    Ok(Ok(text)) => text,
-                    Ok(Err(error)) => format!("Could not read the file: {error}"),
-                    Err(_) => "Timed out reading the file.".to_string(),
-                },
-            );
+            let path = &self.entries[self.selected].path;
+            let text = match tokio::time::timeout(Duration::from_secs(3), read_preview(path)).await
+            {
+                Ok(Ok(text)) => text,
+                Ok(Err(error)) => format!("Could not read the file: {error}"),
+                Err(_) => "Timed out reading the file.".to_string(),
+            };
+            self.preview = Some(Box::new(Preview::new(path, &text)));
         }
     }
 
@@ -114,17 +175,7 @@ impl TrustFiles {
             let caption = display_path(&self.entries[self.selected].path, &prompt.trust_target);
             Paragraph::new(center_truncate_path(&caption, usize::from(title.width)).bold())
                 .render(title, buf);
-            self.visible_rows.set(usize::from(body.height));
-            let lines = preview
-                .lines()
-                .skip(self.row)
-                .take(usize::from(body.height))
-                .map(Line::from)
-                .collect::<Vec<_>>();
-            Paragraph::new(lines)
-                .scroll((0, self.column))
-                .render(body, buf);
-            Paragraph::new("↑↓ scroll · ←→ horizontal · Esc back".dim()).render(footer, buf);
+            preview.render(body, footer, buf);
             return true;
         }
 
@@ -269,4 +320,54 @@ async fn read_preview(path: &Path) -> std::io::Result<String> {
         text.push_str("\n\n[Preview truncated after 128 KiB]");
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(files: &TrustFiles) -> String {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 48, 4));
+        files.preview.as_ref().unwrap().render(
+            Rect::new(0, 0, 48, 3),
+            Rect::new(0, 3, 48, 1),
+            &mut buf,
+        );
+        buf.content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    #[test]
+    fn preview_wraps_source_and_keeps_search_keys_inside_the_reader() {
+        let text = format!(
+            "<!-- hidden -->\n{}wrapped\nthird\nfourth\nneedle",
+            "x".repeat(46)
+        );
+        let mut files = TrustFiles {
+            preview: Some(Box::new(Preview::new(Path::new("AGENTS.md"), &text))),
+            ..Default::default()
+        };
+        let first = render(&files);
+        assert!(first.contains("<!-- hidden -->"));
+        assert!(first.contains("wrapped"));
+        assert!(!first.contains("needle"));
+        let press = |files: &mut TrustFiles, code: KeyCode| {
+            assert!(files.handle_preview_key(code.into()));
+        };
+        press(&mut files, KeyCode::PageDown);
+        assert!(render(&files).contains("needle"));
+        press(&mut files, KeyCode::Home);
+        assert_eq!(render(&files), first);
+        for c in "/needle".chars() {
+            press(&mut files, KeyCode::Char(c));
+        }
+        let found = render(&files);
+        assert!(found.contains("Find: needle"));
+        assert!(!found.contains("hidden"));
+        press(&mut files, KeyCode::Enter);
+        assert!(render(&files).contains("needle"));
+        press(&mut files, KeyCode::Esc);
+        assert_eq!(render(&files), first);
+        press(&mut files, KeyCode::Esc);
+        assert!(files.preview.is_none());
+    }
 }
