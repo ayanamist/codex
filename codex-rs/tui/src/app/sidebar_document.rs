@@ -124,6 +124,7 @@ pub(super) struct DocumentRenderOptions<'a> {
     pub(super) hint_focus: HintFocus,
     pub(super) image_protocol: Option<ImageProtocol>,
     pub(super) editor_enabled: bool,
+    pub(super) local_files: bool,
     pub(super) cell_size: Option<(u32, u32)>,
 }
 
@@ -244,12 +245,13 @@ impl Document {
         }
     }
 
-    fn editor_key(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
+    fn file_key(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
         key.kind == KeyEventKind::Press
-            && crate::key_hint::plain(KeyCode::Char('e')).is_press(key)
+            && matches!(key.code, KeyCode::Char('e' | 'r'))
+            && crate::key_hint::plain(key.code).is_press(key)
             && self.path_actions.scroll.is_none()
             && self.path_actions_available()
-            && footer::key_available(keymap)(KeyCode::Char('e'))
+            && footer::key_available(keymap)(key.code)
     }
 
     pub(super) fn is_select_mode(&self) -> bool {
@@ -453,6 +455,7 @@ impl Document {
             resize_preview,
             image_protocol,
             editor_enabled,
+            local_files,
             cell_size,
         } = options;
         let buf = &mut *frame.buffer;
@@ -488,7 +491,9 @@ impl Document {
             body.height -= 1;
         }
         let path_actions_available = self.path_actions_available() && body.height > 2;
-        let editor_available = editor_enabled && self.editor_key(KeyCode::Char('e').into(), keymap);
+        let editor_available =
+            local_files && editor_enabled && self.file_key(KeyCode::Char('e').into(), keymap);
+        let reveal_available = local_files && self.file_key(KeyCode::Char('r').into(), keymap);
         if !matches!(self.state, State::Ready { .. }) {
             let close = || {
                 Hint::key(
@@ -524,7 +529,7 @@ impl Document {
                         body.width,
                         usize::from(max_rows),
                         frames,
-                        [true, true, editor_available],
+                        [true, true, editor_available, reveal_available],
                         hint_focus,
                     )
                 } else {
@@ -614,6 +619,7 @@ impl Document {
                                     available(KeyCode::Char('c')),
                                     available(KeyCode::Char('p')),
                                     editor_available,
+                                    reveal_available,
                                 ],
                                 hint_focus,
                             )
@@ -934,8 +940,9 @@ impl App {
             && let TuiEvent::Key(key) = event
             && let Some(doc) = self.focused_document()
             && doc.backend == server.backend_id()
-            && doc.editor_key(*key, &self.keymap)
+            && doc.file_key(*key, &self.keymap)
         {
+            let reveal = key.code == KeyCode::Char('r');
             let path = doc.path.clone();
             let location = doc.location;
             let DocumentSource::File { thread, .. } = doc.source else {
@@ -943,9 +950,10 @@ impl App {
             };
             let result = async {
                 if server.thread_params_mode() != crate::ThreadParamsMode::Embedded {
-                    return Err(eyre!(
-                        "Opening server files in a local editor is not supported"
-                    ));
+                    return Err(eyre!("Opening server files locally is not supported"));
+                }
+                if reveal {
+                    return opener::reveal(&path).await;
                 }
                 let cwd = self
                     .thread_cwd(thread)
@@ -961,8 +969,11 @@ impl App {
             }
             .await;
             if let Err(error) = result {
-                self.chat_widget
-                    .add_error_message(format!("Failed to open file in editor: {error}"));
+                self.chat_widget.add_error_message(if reveal {
+                    format!("Failed to reveal file in file manager: {error}")
+                } else {
+                    format!("Failed to open file in editor: {error}")
+                });
             }
             tui.frame_requester().schedule_frame();
             return true;

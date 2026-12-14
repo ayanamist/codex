@@ -141,7 +141,7 @@ impl PathActions {
         width: u16,
         max_rows: usize,
         frames: &FrameRequester,
-        available: [bool; 3],
+        available: [bool; 4],
         focus: HintFocus,
     ) -> Vec<Line<'static>> {
         // The first base hint is close or clear highlight. Navigation can overflow.
@@ -150,6 +150,7 @@ impl PathActions {
             Hint::key("c", "copy path"),
             Hint::key("p", "show path"),
             Hint::key("e", "open editor"),
+            Hint::key("r", "reveal file"),
         ]
         .into_iter()
         .zip(available)

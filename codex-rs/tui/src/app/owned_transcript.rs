@@ -598,9 +598,9 @@ impl App {
                                     .is_some_and(super::side_pane::DividerDrag::is_live_preview),
                                 image_protocol: sidebar_image_protocol,
                                 editor_enabled: self.local_settings.file_opener
-                                    != codex_config::types::UriBasedFileOpener::None
-                                    && self.app_server_target.thread_params_mode()
-                                        == crate::ThreadParamsMode::Embedded,
+                                    != codex_config::types::UriBasedFileOpener::None,
+                                local_files: self.app_server_target.thread_params_mode()
+                                    == crate::ThreadParamsMode::Embedded,
                                 cell_size: self.thread_views.current().transcript_view.cell_size,
                             },
                         ) && hint_focus.is_active()

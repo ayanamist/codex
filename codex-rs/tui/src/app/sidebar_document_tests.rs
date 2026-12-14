@@ -95,8 +95,8 @@ async fn document_preview_scenario() -> Result<()> {
         Some(KeybindingsSpec::One(KeybindingSpec("ctrl-x q".into())));
     enable_side_retention(&mut app)?;
     crate::markdown_render::preferences::set_document_links(/*enabled*/ true);
-    let enabled = side_frame(&mut app, &mut tui, size)?;
-    assert!(!enabled.contains("guide.md"));
+    let enabled = crate::terminal_hyperlinks::strip_osc8(&side_frame(&mut app, &mut tui, size)?);
+    assert!(!enabled.contains("guide.md"), "{enabled}");
     let press = link_press(&enabled, "Guide");
     let release = MouseEvent {
         kind: MouseEventKind::Up(MouseButton::Left),
@@ -143,7 +143,7 @@ async fn document_preview_scenario() -> Result<()> {
         visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 2),
         visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1)), @"
     esc close · c copy path · p show path
-    e open editor
+    e open editor · r reveal file
     ");
 
     Box::pin(app.handle_tui_event(
@@ -237,8 +237,8 @@ async fn document_preview_scenario() -> Result<()> {
     let actions = visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1);
     insta::assert_snapshot!(format!("{gap:?}\n{hints}\n{actions}"), @r#"
     ""
-    esc close · c copy path · p show path · e open editor · ↑/↓ read · f3 find
-    Tab link · ⌃x [ select
+    esc close · c copy path · p show path · e open editor · r reveal file
+    ↑/↓ read · f3 find · Tab link · ⌃x [ select
     "#);
     let scroll_up = std::mem::replace(
         &mut app.keymap.pager.scroll_up,
@@ -400,7 +400,7 @@ async fn document_preview_scenario() -> Result<()> {
         .filter(|cell| cell.modifier.contains(Modifier::REVERSED))
         .map(ratatui::buffer::Cell::symbol)
         .collect::<String>();
-    insta::assert_snapshot!(highlighted, @"Next");
+    insta::assert_snapshot!(crate::terminal_hyperlinks::strip_osc8(&highlighted), @"Next");
     let line = visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1);
     assert!(line.starts_with("esc clear link"), "{line}");
     for key in [KeyCode::Esc, KeyCode::Tab] {
@@ -534,7 +534,7 @@ async fn document_preview_scenario() -> Result<()> {
     guide.md       ×   main.rs        ×                        +  ›
     3 let value = 3;                                               ↑
     esc clear highlight · c copy path · p show path · e open editor
-    ↑/↓ read · f3 find · Tab link · f8 select
+    r reveal file · ↑/↓ read · f3 find · Tab link · f8 select
     ");
     let panel = app.conversation_frame.panel_area().unwrap();
     let buffer = tui.terminal.previous_buffer();
@@ -633,7 +633,7 @@ async fn document_preview_scenario() -> Result<()> {
     PNG · 24 × 16
     Image preview unavailable in this terminal
     esc close · c copy path · p show path
-    e open editor · ←/→ tabs
+    e open editor · r reveal file · ←/→ tabs
     ");
     assert_eq!(app.sidebar().unwrap().documents.len(), 2);
     app.open_document(
@@ -1138,40 +1138,42 @@ fn file_ranges_keep_syntax_foregrounds_on_light_dark_and_unknown_backgrounds() {
 }
 
 #[test]
-fn editor_shortcut_only_owns_idle_file_preview_presses() -> Result<()> {
-    let thread = ThreadId::new();
-    let mut doc = Document::new(
-        DocumentSource::File {
-            thread,
-            original_path: AppServerPath::from_app_server("/tmp/preview.rs"),
-        },
-        PathUri::parse("file:///tmp/preview.rs")?,
-        crate::backend_id::BackendId::new(),
-        None,
-        State::Loading(Instant::now()),
-        DocumentAccess::User,
-    );
-    let keymap = RuntimeKeymap::defaults();
-    let key = KeyEvent::from(KeyCode::Char('e'));
-    assert!(doc.editor_key(key, &keymap));
-    for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
-        assert!(!doc.editor_key(KeyEvent { kind, ..key }, &keymap));
+fn file_shortcuts_only_own_idle_file_preview_presses() -> Result<()> {
+    for shortcut in ['e', 'r'] {
+        let thread = ThreadId::new();
+        let mut doc = Document::new(
+            DocumentSource::File {
+                thread,
+                original_path: AppServerPath::from_app_server("/tmp/preview.rs"),
+            },
+            PathUri::parse("file:///tmp/preview.rs")?,
+            crate::backend_id::BackendId::new(),
+            None,
+            State::Loading(Instant::now()),
+            DocumentAccess::User,
+        );
+        let keymap = RuntimeKeymap::defaults();
+        let key = KeyEvent::from(KeyCode::Char(shortcut));
+        assert!(doc.file_key(key, &keymap));
+        for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+            assert!(!doc.file_key(KeyEvent { kind, ..key }, &keymap));
+        }
+        assert!(!doc.file_key(
+            KeyEvent::new(KeyCode::Char(shortcut), KeyModifiers::CONTROL),
+            &keymap
+        ));
+        doc.path_actions.scroll = Some(0);
+        assert!(!doc.file_key(key, &keymap));
+        doc.path_actions.scroll = None;
+        doc.loaded(Ok(DocumentContent::Text("file contents".into())));
+        assert!(doc.file_key(key, &keymap));
+        let (view, cells) = doc.reader().unwrap();
+        view.begin_select_mode(cells);
+        assert!(!doc.file_key(key, &keymap));
+        let (view, cells) = doc.reader().unwrap();
+        view.end_selection(cells);
+        view.begin_search();
+        assert!(!doc.file_key(key, &keymap));
     }
-    assert!(!doc.editor_key(
-        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
-        &keymap
-    ));
-    doc.path_actions.scroll = Some(0);
-    assert!(!doc.editor_key(key, &keymap));
-    doc.path_actions.scroll = None;
-    doc.loaded(Ok(DocumentContent::Text("file contents".into())));
-    assert!(doc.editor_key(key, &keymap));
-    let (view, cells) = doc.reader().unwrap();
-    view.begin_select_mode(cells);
-    assert!(!doc.editor_key(key, &keymap));
-    let (view, cells) = doc.reader().unwrap();
-    view.end_selection(cells);
-    view.begin_search();
-    assert!(!doc.editor_key(key, &keymap));
     Ok(())
 }

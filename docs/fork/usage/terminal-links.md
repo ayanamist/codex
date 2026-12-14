@@ -39,6 +39,14 @@ git diff --check
 
 实现依据：[`sidebar_document.rs`](../../../codex-rs/tui/src/app/sidebar_document.rs) 处理焦点与交互模式；[`opener.rs`](../../../codex-rs/tui/src/app/sidebar_document/opener.rs) 构造编辑器命令及参数；[`local_settings.rs`](../../../codex-rs/tui/src/local_settings.rs) 读取并重载客户端 `file_opener`。自动测试核对四种编辑器的参数与路径传递、禁用配置、配置重载和快捷键归属；真实桌面启动仍需交互验证。
 
+## 在文件管理器中定位 sidebar 文件
+
+在本地单文件预览中按 `r`，可在文件管理器中选中当前文件。底部提示为 `r reveal file`。此操作沿用 `e` 的焦点和快捷键冲突规则，设置 `file_opener = "none"` 后仍可使用。
+
+WSL 下，[文件打开逻辑](../../../codex-rs/tui/src/app/sidebar_document/opener.rs) 先用 `wslpath -w` 转换路径，再调用 Windows 的 `explorer.exe /select,`，需要启用 WSL 互操作。原生 Windows 直接使用 Explorer，macOS 使用 Finder。其他 Linux 桌面优先调用 FileManager1 的 ShowItems，不支持时用 `xdg-open` 打开父目录。
+
+该操作对应 2026-12-14 的工作区版本 `0.177.4`。自动测试覆盖快捷键与预览提示，桌面选中效果需要交互验证。
+
 验证命令：
 
 ```bash
