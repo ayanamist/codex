@@ -4,7 +4,7 @@ use super::*;
 impl Document {
     pub(super) fn file_key(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
         key.kind == KeyEventKind::Press
-            && matches!(key.code, KeyCode::Char('e' | 'r'))
+            && matches!(key.code, KeyCode::Char('o' | 'f'))
             && crate::key_hint::plain(key.code).is_press(key)
             && self.path_actions.scroll.is_none()
             && self.path_actions_available()
@@ -23,7 +23,7 @@ impl App {
             && doc.backend == server.backend_id()
             && doc.file_key(key, &self.keymap)
         {
-            let reveal = key.code == KeyCode::Char('r');
+            let reveal = key.code == KeyCode::Char('f');
             let path = doc.path.clone();
             let location = doc.location;
             let DocumentSource::File { thread, .. } = doc.source else {
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn file_shortcuts_only_own_idle_file_preview_presses() -> Result<()> {
-        for shortcut in ['e', 'r'] {
+        for shortcut in ['o', 'f'] {
             let thread = ThreadId::new();
             let mut doc = Document::new(
                 DocumentSource::File {

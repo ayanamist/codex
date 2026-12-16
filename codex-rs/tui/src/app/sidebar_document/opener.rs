@@ -99,10 +99,29 @@ async fn explorer_path(path: &std::path::Path) -> Result<std::ffi::OsString> {
     Ok(windows.into())
 }
 
+fn uses_explorer() -> bool {
+    // Footer rendering must not read /proc/version on every frame.
+    static WSL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(codex_utils_path::is_wsl);
+    cfg!(windows) || *WSL
+}
+
+pub(super) fn reveal_label() -> &'static str {
+    // Keep footer wrapping stable across snapshot hosts.
+    if cfg!(test) {
+        "show in folder"
+    } else if uses_explorer() {
+        "show in Explorer"
+    } else if cfg!(target_os = "macos") {
+        "show in Finder"
+    } else {
+        "show in folder"
+    }
+}
+
 pub(super) async fn reveal(path: &PathUri) -> Result<()> {
     let file = path.to_abs_path()?;
     let file = file.as_path();
-    if cfg!(windows) || (cfg!(target_os = "linux") && codex_utils_path::is_wsl()) {
+    if uses_explorer() {
         let windows = explorer_path(file).await?;
         // Explorer can return a nonzero status even when it selects the file.
         let mut child = tokio::process::Command::new("explorer.exe")

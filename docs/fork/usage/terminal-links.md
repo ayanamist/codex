@@ -28,12 +28,12 @@ git diff --check
 
 ## 在编辑器中打开 sidebar 文件
 
-文件已经显示在 sidebar 后，将焦点切到文件预览，按 `e` 使用 `file_opener` 打开对应文件。操作可用时，预览底部在 `p show path` 后显示 `e open editor`；窄面板沿用底部提示的自动换行和省略规则。此快捷键不接管搜索、选区、路径展示或链接选择中的输入，也不覆盖已配置的阅读快捷键。工作区 diff 不是单个文件，不提供此操作。
+文件已经显示在 sidebar 后，将焦点切到文件预览，按 `o` 使用 `file_opener` 打开对应文件。操作可用时，预览底部在 `p show path` 后显示 `o open`；窄面板沿用底部提示的自动换行和省略规则。此快捷键不接管搜索、选区、路径展示或链接选择中的输入，也不覆盖已配置的阅读快捷键。工作区 diff 不是单个文件，不提供此操作。
 
 - `vscode`（默认）：执行 `code --reuse-window <来源会话工作目录> --goto <文件[:行[:列]]>`。
 - `vscode-insiders`：使用 `code-insiders`，参数相同。
 - `cursor`、`windsurf`：分别调用 `cursor`、`windsurf`，与 VS Code 使用相同参数，同时传递来源会话工作目录、文件和起始行列。
-- `none`：禁用编辑器打开；按 `e` 会提示已禁用。
+- `none`：禁用编辑器打开；按 `o` 会提示已禁用。
 
 各编辑器接收的目录来自打开该文件的来源会话，不使用文件父目录或 TUI 启动目录代替。参数独立传递，支持包含空格和 shell 特殊字符的路径。命令在 TUI 所在环境执行；WSL 使用该环境 PATH 中对应的编辑器命令。调用需要对应命令可用，启动失败会显示错误。支持内嵌 app-server 和本机 daemon。远端 app-server / Cloud 文件没有到本地编辑器的路径映射，暂不支持此操作。
 
@@ -41,7 +41,7 @@ git diff --check
 
 ## 在文件管理器中定位 sidebar 文件
 
-在本地单文件预览中按 `r`，可在文件管理器中选中当前文件。底部提示为 `r reveal file`。此操作沿用 `e` 的焦点和快捷键冲突规则，设置 `file_opener = "none"` 后仍可使用。
+在本地单文件预览中按 `f`，可在文件管理器中选中当前文件。WSL 和 Windows 显示 `f show in Explorer`，macOS 显示 `f show in Finder`，其他平台显示 `f show in folder`。此操作沿用 `o` 的焦点和快捷键冲突规则，设置 `file_opener = "none"` 后仍可使用。
 
 WSL 下，[文件打开逻辑](../../../codex-rs/tui/src/app/sidebar_document/opener.rs) 先用 `wslpath -w` 转换路径，再调用 Windows 的 `explorer.exe /select,`，需要启用 WSL 互操作。原生 Windows 直接使用 Explorer，macOS 使用 Finder。其他 Linux 桌面优先调用 FileManager1 的 ShowItems，不支持时用 `xdg-open` 打开父目录。
 

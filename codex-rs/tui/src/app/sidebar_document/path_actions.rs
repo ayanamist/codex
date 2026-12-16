@@ -149,8 +149,8 @@ impl PathActions {
         let path_hints = [
             Hint::key("c", "copy path"),
             Hint::key("p", "show path"),
-            Hint::key("e", "open editor"),
-            Hint::key("r", "reveal file"),
+            Hint::key("o", "open"),
+            Hint::key("f", super::opener::reveal_label()),
         ]
         .into_iter()
         .zip(available)

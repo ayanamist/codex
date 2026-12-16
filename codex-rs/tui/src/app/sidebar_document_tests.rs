@@ -201,7 +201,7 @@ async fn document_preview_scenario() -> Result<()> {
         visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 2),
         visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1)), @"
     esc close · c copy path · p show path
-    e open editor · r reveal file
+    o open · f show in folder
     ");
 
     Box::pin(app.handle_tui_event(
@@ -295,7 +295,7 @@ async fn document_preview_scenario() -> Result<()> {
     let actions = visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1);
     insta::assert_snapshot!(format!("{gap:?}\n{hints}\n{actions}"), @r#"
     ""
-    esc close · c copy path · p show path · e open editor · r reveal file
+    esc close · c copy path · p show path · o open · f show in folder
     ↑/↓ read · f3 find · Tab link · ⌃x [ select
     "#);
     let scroll_up = std::mem::replace(
@@ -591,8 +591,8 @@ async fn document_preview_scenario() -> Result<()> {
     insta::assert_snapshot!(preview, @"
     guide.md       ×   main.rs        ×                        +  ›
     3 let value = 3;                                               ↑
-    esc clear highlight · c copy path · p show path · e open editor
-    r reveal file · ↑/↓ read · f3 find · Tab link · f8 select
+    esc clear highlight · c copy path · p show path · o open
+    f show in folder · ↑/↓ read · f3 find · Tab link · f8 select
     ");
     let panel = app.conversation_frame.panel_area().unwrap();
     let buffer = tui.terminal.previous_buffer();
@@ -690,8 +690,8 @@ async fn document_preview_scenario() -> Result<()> {
     insta::assert_snapshot!(image_rows, @"
     PNG · 24 × 16
     Image preview unavailable in this terminal
-    esc close · c copy path · p show path
-    e open editor · r reveal file · ←/→ tabs
+    esc close · c copy path · p show path · o open
+    f show in folder · ←/→ tabs
     ");
     assert_eq!(app.sidebar().unwrap().documents.len(), 2);
     app.open_document(

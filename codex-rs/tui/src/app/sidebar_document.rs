@@ -484,8 +484,8 @@ impl Document {
         }
         let path_actions_available = self.path_actions_available() && body.height > 2;
         let editor_available =
-            local_files && editor_enabled && self.file_key(KeyCode::Char('e').into(), keymap);
-        let reveal_available = local_files && self.file_key(KeyCode::Char('r').into(), keymap);
+            local_files && editor_enabled && self.file_key(KeyCode::Char('o').into(), keymap);
+        let reveal_available = local_files && self.file_key(KeyCode::Char('f').into(), keymap);
         if !matches!(self.state, State::Ready { .. }) {
             let close = || {
                 Hint::key(
