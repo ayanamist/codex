@@ -362,7 +362,8 @@ fn cleanup_synthetic_mount_targets_removes_only_empty_mount_targets() {
         crate::bwrap::SyntheticMountTarget::missing_empty_directory(&empty_dir),
         crate::bwrap::SyntheticMountTarget::missing(&non_empty_file),
         crate::bwrap::SyntheticMountTarget::missing(&missing_file),
-    ]);
+    ])
+    .expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
 
     assert!(!empty_file.exists());
@@ -395,7 +396,8 @@ fn cleanup_synthetic_mount_targets_waits_for_other_active_registrations() {
     std::fs::create_dir(&empty_dir).expect("create empty dir");
     let target = crate::bwrap::SyntheticMountTarget::missing_empty_directory(&empty_dir);
 
-    let registrations = register_synthetic_mount_targets(std::slice::from_ref(&target));
+    let registrations =
+        register_synthetic_mount_targets(std::slice::from_ref(&target)).expect("register targets");
     let active_marker = registrations[0].marker_dir.join("1");
     std::fs::write(&active_marker, "").expect("write active marker");
 
@@ -403,7 +405,8 @@ fn cleanup_synthetic_mount_targets_waits_for_other_active_registrations() {
     assert!(empty_dir.exists());
 
     std::fs::remove_file(active_marker).expect("remove active marker");
-    let registrations = register_synthetic_mount_targets(std::slice::from_ref(&target));
+    let registrations =
+        register_synthetic_mount_targets(std::slice::from_ref(&target)).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
 
     assert!(!empty_dir.exists());
@@ -415,14 +418,17 @@ fn cleanup_synthetic_mount_targets_removes_transient_file_after_concurrent_owner
     let empty_file = temp_dir.path().join(".git");
     let first_target = crate::bwrap::SyntheticMountTarget::missing(&empty_file);
 
-    let first_registrations = register_synthetic_mount_targets(&[first_target]);
+    let first_registrations =
+        register_synthetic_mount_targets(&[first_target]).expect("register targets");
     assert!(empty_file.exists(), "registration creates the mount target");
     let active_marker = first_registrations[0].marker_dir.join("1");
     std::fs::write(&active_marker, SYNTHETIC_MOUNT_MARKER_SYNTHETIC).expect("write active marker");
     let metadata = std::fs::symlink_metadata(&empty_file).expect("stat empty file");
     let second_target =
         crate::bwrap::SyntheticMountTarget::existing_empty_file(&empty_file, &metadata);
-    let second_registrations = register_synthetic_mount_targets(&[second_target]);
+    let second_registrations =
+        register_synthetic_mount_targets(std::slice::from_ref(&second_target))
+            .expect("register targets");
 
     cleanup_synthetic_mount_targets(&first_registrations);
     assert!(empty_file.exists());
@@ -431,13 +437,21 @@ fn cleanup_synthetic_mount_targets_removes_transient_file_after_concurrent_owner
     cleanup_synthetic_mount_targets(&second_registrations);
 
     assert!(!empty_file.exists());
+
+    // A third launch planned the same bind before the last owner exited.
+    assert!(
+        register_after_validation(&[second_target], || {
+            panic!("a stale plan must not consume the credential projection")
+        })
+        .is_err()
+    );
 }
 
 #[test]
 fn cleanup_synthetic_mount_targets_reclaims_directories_after_owner_is_killed() {
     let workspace = tempfile::TempDir::new().expect("workspace");
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     for name in [".git", ".agents", ".codex", ".aws"] {
         // Simulate bubblewrap materializing its mount points on the host.
         std::fs::create_dir_all(workspace.path().join(name)).expect("create mount point");
@@ -445,7 +459,7 @@ fn cleanup_synthetic_mount_targets_reclaims_directories_after_owner_is_killed() 
     abandon_synthetic_mount_registrations(&registrations);
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
 
     let remaining: Vec<_> = [".git", ".agents", ".codex", ".aws"]
@@ -490,14 +504,16 @@ fn cleanup_synthetic_mount_targets_reclaims_file_after_owner_is_killed() {
     let workspace = tempfile::TempDir::new().expect("workspace");
     let path = workspace.path().join("blocked");
     let registrations =
-        register_synthetic_mount_targets(&[crate::bwrap::SyntheticMountTarget::missing(&path)]);
+        register_synthetic_mount_targets(&[crate::bwrap::SyntheticMountTarget::missing(&path)])
+            .expect("register targets");
     assert!(path.exists());
     abandon_synthetic_mount_registrations(&registrations);
 
     let metadata = std::fs::symlink_metadata(&path).expect("stat mount target");
     let registrations = register_synthetic_mount_targets(&[
         crate::bwrap::SyntheticMountTarget::existing_empty_file(&path, &metadata),
-    ]);
+    ])
+    .expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     assert!(!path.exists());
 }
@@ -522,7 +538,7 @@ fn cleanup_synthetic_mount_targets_preserves_unrecorded_directory_after_owner_is
     std::fs::create_dir(&path).expect("create real directory after owner died");
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     assert!(path.exists());
 }
@@ -537,7 +553,7 @@ fn cleanup_synthetic_mount_targets_preserves_replacement_after_owner_is_killed(f
     } else {
         crate::bwrap::SyntheticMountTarget::missing_empty_directory(&path)
     };
-    let registrations = register_synthetic_mount_targets(&[target]);
+    let registrations = register_synthetic_mount_targets(&[target]).expect("register targets");
     abandon_synthetic_mount_registrations(&registrations);
     // Keep the old inode allocated so this test does not depend on inode reuse.
     std::fs::rename(&path, workspace.path().join("old-target")).expect("move leaked target");
@@ -548,7 +564,7 @@ fn cleanup_synthetic_mount_targets_preserves_replacement_after_owner_is_killed(f
     }
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     assert!(path.exists());
 }
@@ -561,7 +577,8 @@ fn cleanup_synthetic_mount_targets_preserves_modified_directory_after_owner_is_k
     let path = workspace.path().join(".agents");
     let registrations = register_synthetic_mount_targets(&[
         crate::bwrap::SyntheticMountTarget::missing_empty_directory(&path),
-    ]);
+    ])
+    .expect("register targets");
     let identity = read_synthetic_mount_identity(&registrations[0].marker_dir)
         .expect("recorded mount identity");
     abandon_synthetic_mount_registrations(&registrations);
@@ -571,7 +588,7 @@ fn cleanup_synthetic_mount_targets_preserves_modified_directory_after_owner_is_k
     assert_ne!(identity, SyntheticMountIdentity::from_metadata(&metadata));
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     assert!(path.exists());
 }
@@ -583,10 +600,10 @@ fn cleanup_synthetic_mount_targets_preserves_real_pre_existing_directories() {
         std::fs::create_dir(workspace.path().join(name)).expect("create real directory");
     }
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     abandon_synthetic_mount_registrations(&registrations);
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     for name in [".git", ".agents", ".codex", ".aws"] {
         assert!(workspace.path().join(name).exists(), "preserve {name}");
@@ -597,13 +614,13 @@ fn cleanup_synthetic_mount_targets_preserves_real_pre_existing_directories() {
 fn cleanup_synthetic_mount_targets_waits_for_live_owner_before_reclaiming_leak() {
     let workspace = tempfile::TempDir::new().expect("workspace");
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     abandon_synthetic_mount_registrations(&registrations);
     let active_marker = registrations[0].marker_dir.join("1");
     std::fs::write(&active_marker, SYNTHETIC_MOUNT_MARKER_SYNTHETIC).expect("write live marker");
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     let live_target = registrations
         .iter()
@@ -613,7 +630,7 @@ fn cleanup_synthetic_mount_targets_waits_for_live_owner_before_reclaiming_leak()
 
     std::fs::remove_file(active_marker).expect("remove live marker");
     let targets = workspace_synthetic_mount_targets(workspace.path());
-    let registrations = register_synthetic_mount_targets(&targets);
+    let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
     assert!(!live_target.target.path().exists());
 }
@@ -623,7 +640,8 @@ fn cleanup_synthetic_mount_targets_preserves_nonempty_file_even_with_matching_id
     let workspace = tempfile::TempDir::new().expect("workspace");
     let path = workspace.path().join("blocked");
     let registrations =
-        register_synthetic_mount_targets(&[crate::bwrap::SyntheticMountTarget::missing(&path)]);
+        register_synthetic_mount_targets(&[crate::bwrap::SyntheticMountTarget::missing(&path)])
+            .expect("register targets");
     std::fs::write(&path, "user data").expect("write user data");
     // Model a filesystem whose timestamp precision cannot distinguish the
     // creation from the write: identity equality must never authorize deleting
@@ -656,8 +674,10 @@ fn cleanup_synthetic_mount_targets_preserves_real_pre_existing_empty_file() {
     let second_target =
         crate::bwrap::SyntheticMountTarget::existing_empty_file(&empty_file, &metadata);
 
-    let first_registrations = register_synthetic_mount_targets(&[first_target]);
-    let second_registrations = register_synthetic_mount_targets(&[second_target]);
+    let first_registrations =
+        register_synthetic_mount_targets(&[first_target]).expect("register targets");
+    let second_registrations =
+        register_synthetic_mount_targets(&[second_target]).expect("register targets");
 
     cleanup_synthetic_mount_targets(&first_registrations);
     cleanup_synthetic_mount_targets(&second_registrations);
@@ -809,6 +829,9 @@ fn non_managed_inner_command_omits_route_spec() {
     assert!(!args.iter().any(|arg| arg == "--proxy-route-spec"));
     let parsed = LinuxSandboxCommand::try_parse_from(args)
         .expect("unmanaged inner command should preserve ordinary sandbox mode");
+    let launch = parsed.permission_profile.expect("inner permission profile");
+    assert_eq!(launch.profile, permission_profile);
+    assert_eq!(launch.implicit_tmpdir_root, None);
     assert_eq!(parsed.managed_network, None);
 }
 

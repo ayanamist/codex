@@ -151,6 +151,7 @@ pub(crate) async fn load_and_merge_host_skill_roots_with_request_snapshots(
         .await;
     indexed_snapshots.sort_unstable_by_key(|(root_index, _, _)| *root_index);
 
+    let mut product_filtered_roots = HashSet::new();
     for (_, _, snapshot) in &mut indexed_snapshots {
         for skill in &mut snapshot.skills {
             skill_config_rules.apply_policy(
@@ -160,9 +161,13 @@ pub(crate) async fn load_and_merge_host_skill_roots_with_request_snapshots(
             );
         }
         if !include_restricted_skills {
+            let count = snapshot.skills.len();
             snapshot
                 .skills
                 .retain(|skill| skill.matches_product_restriction_for_product(restriction_product));
+            if snapshot.skills.len() != count {
+                product_filtered_roots.insert(snapshot.root.clone());
+            }
         }
     }
 
@@ -205,12 +210,14 @@ pub(crate) async fn load_and_merge_host_skill_roots_with_request_snapshots(
         });
     }
 
-    merge_host_skill_root_snapshots(
+    let mut outcome = merge_host_skill_root_snapshots(
         indexed_snapshots
             .into_iter()
             .map(|(_, _, snapshot)| snapshot)
             .collect(),
-    )
+    );
+    outcome.product_filtered_roots = product_filtered_roots;
+    outcome
 }
 
 fn merge_host_skill_root_snapshots(snapshots: Vec<HostSkillRootSnapshot>) -> SkillLoadOutcome {

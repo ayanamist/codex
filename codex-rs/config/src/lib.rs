@@ -244,6 +244,7 @@ pub use shell_environment_policy::validate_shell_environment_policy_filter_confi
 pub use skills_config::BundledSkillsConfig;
 pub use skills_config::ProjectSkillsConfig;
 pub use skills_config::ScopedSkillsConfig;
+pub use skills_config::SkillCatalogLayout;
 pub use skills_config::SkillConfig;
 pub use skills_config::SkillConfigRule;
 pub use skills_config::SkillConfigRuleSelector;

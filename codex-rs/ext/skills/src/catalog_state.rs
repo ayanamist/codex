@@ -104,6 +104,7 @@ impl std::fmt::Debug for CloudSkillGeneration {
 #[derive(Clone, Debug)]
 pub(crate) struct CachedExecutorV2Catalog {
     pub(crate) skill_config_rules: codex_config::SkillConfigRules,
+    pub(crate) include_plugin_descriptions: bool,
     pub(crate) snapshots: Vec<codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot>,
     pub(crate) catalog: SkillCatalog,
 }
@@ -156,6 +157,7 @@ pub(crate) struct CachedExecutorCatalog {
 #[derive(Clone, Debug)]
 pub(crate) struct CachedExecutorDiscoveryCatalog {
     pub(crate) skill_config_rules: codex_config::SkillConfigRules,
+    pub(crate) include_plugin_descriptions: bool,
     pub(crate) discovery: ExecutorCapabilityDiscoverySnapshot,
     pub(crate) include_bundled_skills: bool,
     pub(crate) catalog: SkillCatalog,

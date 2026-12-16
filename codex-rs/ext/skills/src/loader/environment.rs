@@ -13,15 +13,12 @@ use codex_skills::SkillDependencies;
 use codex_skills::SkillPolicy;
 use codex_skills::parse_skill_frontmatter_metadata;
 use codex_utils_path_uri::PathUri;
-use codex_utils_plugins::SkillDiscoveryMode;
 use futures::StreamExt;
 
 use super::MAX_QUALIFIED_NAME_LEN;
-use super::discovery::DirectorySymlinkPolicy;
 use super::discovery::DiscoveredSkill;
-use super::discovery::HiddenDirectoryPolicy;
 use super::discovery::MAX_CONCURRENT_SKILL_LOADS;
-use super::discovery::SkillDiscoveryOptions;
+use super::discovery::SkillDiscoveryLayout;
 use super::discovery::SkillMetadataDiscovery;
 use super::discovery::discover_skills;
 use super::metadata::sanitize_single_line;
@@ -47,6 +44,7 @@ pub struct EnvironmentSkillSnapshot {
 
 #[derive(Debug, Default)]
 pub struct EnvironmentSkillSnapshotOutcome {
+    pub plugin_description: Option<std::sync::Arc<str>>,
     pub skills: Vec<EnvironmentSkillSnapshot>,
     pub warnings: Vec<String>,
 }
@@ -136,16 +134,7 @@ pub(crate) async fn load_environment_skills_from_root_with_rules(
     let mut outcome = EnvironmentSkillLoadOutcome::default();
     // Preserve environment discovery behavior by following directory aliases and including
     // hidden directories exposed by the executor.
-    let discovery = discover_skills(
-        file_system,
-        root,
-        SkillDiscoveryOptions {
-            directory_symlinks: DirectorySymlinkPolicy::Follow,
-            hidden_directories: HiddenDirectoryPolicy::Include,
-            mode: SkillDiscoveryMode::Recursive,
-        },
-    )
-    .await;
+    let discovery = discover_skills(file_system, root, SkillDiscoveryLayout::Environment).await;
     tracing::Span::current().record("skill_count", discovery.skills.len());
     outcome.warnings.extend(discovery.warnings);
     if discovery.skills.is_empty() {
@@ -220,16 +209,26 @@ pub(crate) async fn load_environment_skills_from_root_with_rules(
     outcome
 }
 
+#[derive(serde::Deserialize)]
+struct DiscoveryManifest {
+    #[serde(default)]
+    name: String,
+    // A malformed description must not change namespace resolution.
+    description: Option<serde_json::Value>,
+}
+
 /// Parses an executor-produced manifest bundle without issuing additional filesystem requests.
 #[cfg(test)]
 pub fn load_environment_skills_from_discovery(
     discovery: &CapabilityRootDiscovery,
     restriction_product: Option<Product>,
+    include_plugin_descriptions: bool,
 ) -> EnvironmentSkillSnapshotOutcome {
     load_environment_skills_from_discovery_with_rules(
         discovery,
         restriction_product,
         &codex_config::SkillConfigRules::default(),
+        include_plugin_descriptions,
     )
 }
 
@@ -237,6 +236,7 @@ pub(crate) fn load_environment_skills_from_discovery_with_rules(
     discovery: &CapabilityRootDiscovery,
     restriction_product: Option<Product>,
     rules: &codex_config::SkillConfigRules,
+    include_plugin_descriptions: bool,
 ) -> EnvironmentSkillSnapshotOutcome {
     let mut outcome = EnvironmentSkillSnapshotOutcome {
         warnings: discovery.warnings.clone(),
@@ -248,15 +248,18 @@ pub(crate) fn load_environment_skills_from_discovery_with_rules(
     }
 
     let mut plugin_namespaces = HashMap::new();
+    let mut selected = discovery
+        .plugin
+        .as_ref()
+        .filter(|_| include_plugin_descriptions)
+        .map(|plugin| &plugin.manifest);
     for (plugin_root, name) in discovery.namespace_manifests.iter().filter_map(|manifest| {
-        #[derive(serde::Deserialize)]
-        struct ManifestName {
-            #[serde(default)]
-            name: String,
-        }
-
         let plugin_root = manifest.path.parent()?.parent()?;
-        let parsed = serde_json::from_str::<ManifestName>(&manifest.contents).ok()?;
+        let parsed = serde_json::from_str::<DiscoveryManifest>(&manifest.contents).ok()?;
+        if selected == Some(manifest) {
+            selected = None;
+            outcome.plugin_description = parsed.description();
+        }
         let name = if parsed.name.trim().is_empty() {
             plugin_root.basename()?
         } else {
@@ -337,6 +340,12 @@ pub(crate) fn load_environment_skills_from_discovery_with_rules(
             });
         }
     }
+    // Some V1 executors supply the plugin only as a selected root.
+    if let Some(manifest) = selected
+        && !outcome.skills.is_empty()
+    {
+        outcome.plugin_description = manifest_description(&manifest.contents);
+    }
     outcome.skills.sort_by(|left, right| {
         left.metadata.name.cmp(&right.metadata.name).then_with(|| {
             left.metadata
@@ -346,6 +355,18 @@ pub(crate) fn load_environment_skills_from_discovery_with_rules(
         })
     });
     outcome
+}
+
+pub(crate) fn manifest_description(contents: &str) -> Option<std::sync::Arc<str>> {
+    serde_json::from_str::<DiscoveryManifest>(contents)
+        .ok()?
+        .description()
+}
+
+impl DiscoveryManifest {
+    fn description(&self) -> Option<std::sync::Arc<str>> {
+        self.description.as_ref()?.as_str().map(Into::into)
+    }
 }
 
 fn nearest_plugin_namespace<'a>(

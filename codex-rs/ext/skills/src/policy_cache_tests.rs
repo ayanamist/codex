@@ -19,7 +19,7 @@ async fn executor_v2_cache_reprojects_same_discovery_when_workspace_policy_chang
             max_context_tokens: None,
             bundled_skills_enabled: false,
             cloud_skill_enabled: false,
-            shadow_selection_enabled: false,
+            catalog_layout: None,
         },
         false,
         None,
@@ -48,6 +48,7 @@ async fn executor_v2_cache_reprojects_same_discovery_when_workspace_policy_chang
         })),
     }];
     let mut query = SkillListQuery {
+        include_plugin_descriptions: false,
         skill_config_rules: SkillConfigRules {
             entries: vec![SkillConfigRule {
                 selector: SkillConfigRuleSelector::Name("research".into()),

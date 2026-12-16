@@ -78,7 +78,7 @@ impl Preview {
             view: RefCell::new(view),
             cells,
             line_starts,
-            pager: RuntimeKeymap::defaults().pager,
+            pager: RuntimeKeymap::defaults().pager.clone(),
         }
     }
 

@@ -2,9 +2,14 @@
 
 use super::*;
 use crate::app_event::AppEvent;
+use crate::app_event::RateLimitReadError;
 use crate::app_event::RateLimitRefreshOrigin;
+use crate::app_event::RateLimitSource;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
+use crate::chatwidget::tests::set_chatgpt_auth;
+use crate::tui::FrameRequester;
 use chrono::TimeZone;
+use codex_app_server_protocol::RateLimitReachedType;
 use pretty_assertions::assert_eq;
 
 fn snapshot(used_percent: i32) -> RateLimitSnapshot {
@@ -277,8 +282,44 @@ fn usable_credits_suppress_notices_and_survive_sparse_updates() {
 }
 
 #[tokio::test]
+async fn notice_redraws_when_only_limit_blockers_change() {
+    let (frame_requester, mut draw_rx) = FrameRequester::test_channel();
+    let (mut chat, _, _, _) = make_chatwidget_manual_with_sender().await;
+    chat.frame_requester = frame_requester;
+    chat.local_settings.tui.status_line = Some(Vec::new());
+    chat.local_settings.tui.terminal_title = Some(Vec::new());
+    let low = snapshot(/*used_percent*/ 92);
+    chat.on_rate_limit_snapshot(Some(low.clone()));
+    let notice = chat.usage_notice(/*width*/ 80);
+    assert!(notice.is_some());
+    for (limit_id, spend_control_reached, rate_limit_reached_type) in [
+        (None, Some(true), None),
+        (None, None, Some(RateLimitReachedType::RateLimitReached)),
+        (
+            Some("codex_other".to_string()),
+            None,
+            Some(RateLimitReachedType::RateLimitReached),
+        ),
+    ] {
+        while draw_rx.try_recv().is_ok() {}
+        let mut blocked = low.clone();
+        blocked.limit_id = limit_id;
+        blocked.spend_control_reached = spend_control_reached;
+        blocked.rate_limit_reached_type = rate_limit_reached_type;
+        chat.on_rolling_rate_limit_snapshot(blocked);
+        assert_eq!(chat.usage_notice(/*width*/ 80), None);
+        assert!(draw_rx.try_recv().is_ok());
+        while draw_rx.try_recv().is_ok() {}
+        chat.on_rate_limit_snapshot(/*snapshot*/ None);
+        assert_eq!(chat.usage_notice(/*width*/ 80), notice);
+        assert!(draw_rx.try_recv().is_ok());
+    }
+}
+
+#[tokio::test]
 async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_eyre::Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
+    set_chatgpt_auth(&mut app.chat_widget);
     let mut session = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let low = snapshot(/*used_percent*/ 92);
@@ -311,7 +352,11 @@ async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_e
         }
         let before = app.chat_widget.usage_notice_state.current();
         for (request_id, result, expected) in [
-            (first_id + 1, Err("transient failure".into()), before),
+            (
+                first_id + 1,
+                Err(RateLimitReadError::Failed("transient failure".into())),
+                before,
+            ),
             (first_id, Ok(update), expected),
         ] {
             app.handle_event(
@@ -321,6 +366,7 @@ async fn overlapping_reads_keep_older_success_when_newer_read_fails() -> color_e
                     request_id,
                     origin: origin(request_id),
                     hard_stop_generation: 0,
+                    source: RateLimitSource::Account,
                     result: result.map(|update| {
                         serde_json::from_value(serde_json::json!({"rateLimits": update})).unwrap()
                     }),

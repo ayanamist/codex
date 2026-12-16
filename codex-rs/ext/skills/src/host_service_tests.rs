@@ -1131,6 +1131,7 @@ skills.config = [{{ name = "research", enabled = true, policy = {{ products = []
         );
         let catalog = crate::HostSkillProvider::new()
             .list(crate::provider::SkillListQuery {
+                include_plugin_descriptions: false,
                 skill_config_rules: snapshot.config_rules().clone(),
                 turn_id: Some("policy-test".into()),
                 executor_roots: vec![],

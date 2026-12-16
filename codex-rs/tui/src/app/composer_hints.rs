@@ -3,9 +3,13 @@
 use super::*;
 use crate::terminal_hyperlinks::HyperlinkLine;
 
+// Fork keeps usage information available to /status without a composer banner.
+const SHOW_USAGE_HINT: bool = false;
+
 impl App {
     pub(super) fn composer_hint(&self, width: u16) -> Option<HyperlinkLine> {
-        if !self.chat_widget.no_modal_or_popup_active()
+        if !SHOW_USAGE_HINT
+            || !self.chat_widget.no_modal_or_popup_active()
             || !self.transcript_view.is_following()
             || self.transcript_view.has_active_interaction()
             || self.backtrack.primed

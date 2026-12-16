@@ -234,6 +234,29 @@ debug 和 `0.0.0` 源码构建不进行启动更新检查。
 回归检查使用
 `python3 .cache/remote-dev/remote-dev.py test -p codex-app-server-daemon -p codex-build-info --lib`。
 
+## 合入上游发布标签
+
+核对范围为 2026-12-16 的 `rust-v0.178.0` 及此前八次标签合并。
+先比较两个上游标签，再比较 fork 与目标标签，可以分辨发布分支回移造成的冲突。
+以下命令从仓库根目录执行，遇到冲突时 `merge-tree` 返回 1，工作区和索引保持不变。
+
+```bash
+git merge-tree --write-tree --name-only rust-v0.177.4 rust-v0.178.0
+git merge-tree --write-tree --name-only 54bab3089f rust-v0.178.0
+git log -8 --first-parent --merges --remerge-diff -p 54bab3089f
+```
+
+这组标签自身有 4 个冲突文件，加入 fork 后有 26 个。文件数无法衡量解决难度，
+也无法发现自动合并后的 Rust 接口不兼容。维护时可按以下边界核对。
+
+- 前八次合并均涉及 `codex-rs/Cargo.toml`。版本行取目标标签的工作区版本，单独保留 fork 依赖。
+- 两份预生成协议各冲突四次。保留 `ConfigReadResponse.hasProjectTrustInputs` 的可选语义，
+  从合并后的协议定义更新 stable 和 experimental 两套导出，分别核对，避免用其中一套覆盖另一套。
+- 上游发布流程调整时逐平台核对构建输入、包内容与辅助程序来源。fork 复用上游已构建的语音组件，
+  三个平台均由 `prepare_rusty_v8_source.py` 准备固定版本的 V8 源码。
+- [Skill 策略](skill-invocation-policy.md)必须在产品过滤之前生效。复用发现结果时，
+  工作区规则和是否需要插件描述都会影响目录内容。改动相关接口后也要编译测试目标。
+
 ## 证据与核对命令
 
 当前事实以三个工作流、`fork_release.py`、源准备脚本、安装器和对应测试为依据。
