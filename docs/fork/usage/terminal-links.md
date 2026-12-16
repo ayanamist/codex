@@ -37,7 +37,7 @@ git diff --check
 
 各编辑器接收的目录来自打开该文件的来源会话，不使用文件父目录或 TUI 启动目录代替。参数独立传递，支持包含空格和 shell 特殊字符的路径。命令在 TUI 所在环境执行；WSL 使用该环境 PATH 中对应的编辑器命令。调用需要对应命令可用，启动失败会显示错误。支持内嵌 app-server 和本机 daemon。远端 app-server / Cloud 文件没有到本地编辑器的路径映射，暂不支持此操作。
 
-实现依据：[`sidebar_document.rs`](../../../codex-rs/tui/src/app/sidebar_document.rs) 处理焦点与交互模式；[`opener.rs`](../../../codex-rs/tui/src/app/sidebar_document/opener.rs) 构造编辑器命令及参数；[`local_settings.rs`](../../../codex-rs/tui/src/local_settings.rs) 读取并重载客户端 `file_opener`。自动测试核对四种编辑器的参数与路径传递、禁用配置、配置重载和快捷键归属；真实桌面启动仍需交互验证。
+实现依据：[`sidebar_document.rs`](../../../codex-rs/tui/src/app/sidebar_document.rs) 处理焦点与交互模式，[文件操作](../../../codex-rs/tui/src/app/sidebar_document/file_actions.rs) 处理编辑和定位快捷键；[`opener.rs`](../../../codex-rs/tui/src/app/sidebar_document/opener.rs) 构造编辑器命令及参数；[`local_settings.rs`](../../../codex-rs/tui/src/local_settings.rs) 读取并重载客户端 `file_opener`。自动测试核对四种编辑器的参数与路径传递、禁用配置、配置重载和快捷键归属；真实桌面启动仍需交互验证。
 
 ## 在文件管理器中定位 sidebar 文件
 

@@ -189,8 +189,7 @@ pub(crate) async fn load_environment_skills_from_root_with_rules(
         });
         match result {
             Ok(mut skill) => {
-                rules.apply_policy(&skill.name, &skill.path_to_skills_md, &mut skill.policy);
-                if skill.matches_product_restriction(restriction_product) {
+                if crate::policy::apply_environment_policy(&mut skill, rules, restriction_product) {
                     outcome.skills.push(skill);
                 }
             }
@@ -328,12 +327,7 @@ pub(crate) fn load_environment_skills_from_discovery_with_rules(
             dependencies,
             policy,
         };
-        rules.apply_policy(
-            &metadata.name,
-            &metadata.path_to_skills_md,
-            &mut metadata.policy,
-        );
-        if metadata.matches_product_restriction(restriction_product) {
+        if crate::policy::apply_environment_policy(&mut metadata, rules, restriction_product) {
             outcome.skills.push(EnvironmentSkillSnapshot {
                 metadata,
                 instructions: skill.instructions.contents.clone(),

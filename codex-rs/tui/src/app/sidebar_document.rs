@@ -1,6 +1,7 @@
 //! Sidebar files and working tree diffs share a reader. Only file tabs subscribe to changes.
 
 mod diff;
+mod file_actions;
 pub(super) mod footer;
 mod open_error;
 mod opener;
@@ -243,15 +244,6 @@ impl Document {
             State::Ready { view, .. } => self.link.is_none() && !view.has_active_interaction(),
             _ => true,
         }
-    }
-
-    fn file_key(&self, key: KeyEvent, keymap: &RuntimeKeymap) -> bool {
-        key.kind == KeyEventKind::Press
-            && matches!(key.code, KeyCode::Char('e' | 'r'))
-            && crate::key_hint::plain(key.code).is_press(key)
-            && self.path_actions.scroll.is_none()
-            && self.path_actions_available()
-            && footer::key_available(keymap)(key.code)
     }
 
     pub(super) fn is_select_mode(&self) -> bool {
@@ -941,44 +933,8 @@ impl App {
         let parent = self.sidebar_parent();
         if focused
             && let TuiEvent::Key(key) = event
-            && let Some(doc) = self.focused_document()
-            && doc.backend == server.backend_id()
-            && doc.file_key(*key, &self.keymap)
+            && self.handle_document_file_key(tui, server, *key).await
         {
-            let reveal = key.code == KeyCode::Char('r');
-            let path = doc.path.clone();
-            let location = doc.location;
-            let DocumentSource::File { thread, .. } = doc.source else {
-                return true;
-            };
-            let result = async {
-                if server.thread_params_mode() != crate::ThreadParamsMode::Embedded {
-                    return Err(eyre!("Opening server files locally is not supported"));
-                }
-                if reveal {
-                    return opener::reveal(&path).await;
-                }
-                let cwd = self
-                    .thread_cwd(thread)
-                    .await
-                    .or_else(|| {
-                        (self.chat_widget.thread_id() == Some(thread))
-                            .then(|| self.chat_widget.session_cwd().clone())
-                    })
-                    .ok_or_else(|| {
-                        eyre!("The source conversation's working directory is unavailable")
-                    })?;
-                opener::open(self.local_settings.file_opener, &path, &cwd, location).await
-            }
-            .await;
-            if let Err(error) = result {
-                self.chat_widget.add_error_message(if reveal {
-                    format!("Failed to reveal file in file manager: {error}")
-                } else {
-                    format!("Failed to open file in editor: {error}")
-                });
-            }
-            tui.frame_requester().schedule_frame();
             return true;
         }
         let Some(pane) = self.threads.sidebars.get_mut(&parent) else {

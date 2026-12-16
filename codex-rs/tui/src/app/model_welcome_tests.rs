@@ -206,7 +206,9 @@ async fn fresh_and_resumed_trials_only_accept_a_visible_action() -> Result<()> {
     app.chat_widget.set_model(&model.model);
     assert!(!draw(&mut app, &mut tui, width)?.contains("Active in this thread"));
     app.chat_widget.set_model(source);
-    assert!(draw(&mut app, &mut tui, /*width*/ 18)?.contains("8% left"));
+    // The quota still qualifies for a warning, but the fork hides it above the composer.
+    assert!(app.chat_widget.usage_notice(width).is_some());
+    assert!(!draw(&mut app, &mut tui, /*width*/ 18)?.contains("8% left"));
     assert!(welcome(&mut app).seen.is_none() && app.presented_trial().is_none());
 
     // A key can refresh the transcript. It must not accept an offer it just revealed.
@@ -266,7 +268,8 @@ async fn fresh_and_resumed_trials_only_accept_a_visible_action() -> Result<()> {
     let reserved = widget.history_wrap_width(width);
     app.local_settings.tui.effects.welcome = false;
     let quiet = draw(&mut app, &mut tui, width)?;
-    assert!(quiet.contains("8% left"));
+    assert!(app.composer_hint(width).is_none());
+    assert!(!quiet.contains("8% left"));
     assert!(quiet.contains("GPT-6.3 Astra is here") && !quiet.contains(braille));
     let (_, hit) = app.presented_trial().unwrap();
     assert_eq!(hit.x, (reserved - hit.width) / 2);
@@ -407,11 +410,6 @@ async fn fresh_and_resumed_trials_only_accept_a_visible_action() -> Result<()> {
     set_test_model_catalog(&mut app.chat_widget, vec![model.clone()]);
     let removed = Some(ReasoningEffort::Custom("retired".into()));
     app.chat_widget.set_plan_mode_reasoning_effort(removed);
-    draw(&mut app, &mut tui, width)?;
-    assert!(welcome(&mut app).seen.is_none());
-    quota["primary"]["usedPercent"] = 0.into();
-    app.chat_widget
-        .on_rate_limit_snapshot(serde_json::from_value(quota)?);
     app.agents_mut().mark_parent_owned(id);
     draw(&mut app, &mut tui, width)?;
     assert!(welcome(&mut app).seen.is_none());
@@ -431,8 +429,14 @@ async fn fresh_and_resumed_trials_only_accept_a_visible_action() -> Result<()> {
     tui.set_owned_screen(/*owned*/ true)?;
     app.chat_widget.handle_paste("Next prompt".into());
     let owned = draw(&mut app, &mut tui, width)?;
+    // A low quota must not displace the resumed trial action.
+    assert!(app.chat_widget.usage_notice(width).is_some());
+    assert!(!owned.contains("8% left"));
     let hint = owned.lines().find(|s| s.contains("Try in")).unwrap();
     insta::assert_snapshot!(hint, @"✶ GPT-6.3 Astra · Try in this thread");
+    quota["primary"]["usedPercent"] = 0.into();
+    app.chat_widget
+        .on_rate_limit_snapshot(serde_json::from_value(quota)?);
     let (_, hit) = app.presented_trial().unwrap();
     assert_eq!(usize::from(hit.x), Line::from("✶ GPT-6.3 Astra · ").width());
     let click = mouse(MouseEventKind::Down(MouseButton::Left), hit.x, hit.y);

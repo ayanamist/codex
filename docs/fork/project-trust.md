@@ -1,6 +1,6 @@
 # 项目信任与会话默认权限
 
-范围：本 fork 的本地 TUI 会话。日期：2026-12-02；工作区版本：`0.172.0`。
+范围：本 fork 的本地 TUI 会话。日期：2026-12-16；工作区版本：`0.178.0`。
 关键词：项目输入、信任、Git、projectless、workspace-write、首次引导。
 
 ## 当前契约
@@ -11,6 +11,10 @@
 这同时适用于普通目录、普通 Git 仓库和只有空项目配置的仓库。
 
 服务端 `config/read` 在指定 cwd 并包含配置层时返回 `hasProjectTrustInputs`。
+这是 fork 在响应顶层传递的可选布尔值。公开的 JSON Schema、TypeScript 和两套预生成导出沿用上游定义。
+需要读取该扩展的客户端可在本地将响应类型扩展为 `ConfigReadResponse & { hasProjectTrustInputs?: boolean }`。
+配置内容中的同名键不能代替服务端的判断，也不能用客户端的本地文件推断远端工作区。
+
 TUI 使用明确的 `false` 为无项目输入的本地目录选择 `workspace-write` 和现有的 granular 审批默认值。
 服务端未提供该字段时，保留原有的 projectless 发现条件。
 已保存的信任决定、显式权限或审批设置、管理员限制和远端执行继续按各自配置处理。
@@ -21,6 +25,8 @@ Windows 仍需先准备沙箱，不能在沙箱未就绪时直接启用默认写
 
 ## 证据与核对入口
 
+- [核心输入发现](../../codex-rs/core/src/config/project_trust.rs) 与 [服务端判定](../../codex-rs/app-server/src/request_processors/project_trust.rs) 分别处理项目文件和仓库技能。
+- [协议测试](../../codex-rs/app-server-protocol/src/protocol/v2/project_trust_tests.rs) 核对字段缺失、真、假和配置同名键。
 - [`config_update.rs`](../../codex-rs/tui/src/config_update.rs)：保留服务端的项目输入判定。
 - [`projectless.rs`](../../codex-rs/tui/src/projectless.rs)：本地无项目输入目录的默认权限及配置保护条件。
 - [`lib.rs`](../../codex-rs/tui/src/lib.rs)：首次引导与启动状态。
@@ -29,6 +35,7 @@ Windows 仍需先准备沙箱，不能在沙箱未就绪时直接启用默认写
 在项目约定的远端构建环境运行：
 
 ```sh
+python3 .cache/remote-dev/remote-dev.py test -p codex-app-server-protocol --lib -E 'test(project_trust_hint) | test(schema_fixtures_match_generated) | test(precomputed_exports_match)'
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib projectless
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib inputless_git_repositories
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib project_trust_prompt_requires_workspace_content

@@ -250,8 +250,8 @@ git log -8 --first-parent --merges --remerge-diff -p 54bab3089f
 也无法发现自动合并后的 Rust 接口不兼容。维护时可按以下边界核对。
 
 - 前八次合并均涉及 `codex-rs/Cargo.toml`。版本行取目标标签的工作区版本，单独保留 fork 依赖。
-- 两份预生成协议各冲突四次。保留 `ConfigReadResponse.hasProjectTrustInputs` 的可选语义，
-  从合并后的协议定义更新 stable 和 experimental 两套导出，分别核对，避免用其中一套覆盖另一套。
+- 两份预生成协议各冲突四次。[项目信任判定](project-trust.md) 使用内部可选字段，
+  不进入公开绑定。核对 stable 和 experimental 导出与目标标签一致，并单独验证字段的序列化。
 - 上游发布流程调整时逐平台核对构建输入、包内容与辅助程序来源。fork 复用上游已构建的语音组件，
   三个平台均由 `prepare_rusty_v8_source.py` 准备固定版本的 V8 源码。
 - [Skill 策略](skill-invocation-policy.md)必须在产品过滤之前生效。复用发现结果时，

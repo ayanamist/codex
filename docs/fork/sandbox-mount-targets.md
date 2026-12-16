@@ -1,7 +1,7 @@
 # Linux 沙箱清理维护契约
 
 范围：Linux bubblewrap 文件系统沙箱的临时挂载点。
-核对日期：2026-11-16；工作区版本：`0.169.0`。
+核对日期：2026-12-16；工作区版本：`0.178.0`。
 关键词：bubblewrap、bwrap、identity、inode、SIGKILL、cleanup。
 用户可见行为见 [中文使用手册](usage/linux-sandbox.md)。
 
@@ -30,7 +30,8 @@
 | --- | --- |
 | [`protocol/src/permissions.rs`](../../codex-rs/protocol/src/permissions.rs) | 工作区及其他可写根下的元数据保护 |
 | [`linux-sandbox/src/bwrap.rs`](../../codex-rs/linux-sandbox/src/bwrap.rs) | 构造挂载与占位需求 |
-| [`linux-sandbox/src/linux_run_main.rs`](../../codex-rs/linux-sandbox/src/linux_run_main.rs) | 所有者注册、身份记录、监督和回收 |
+| [`linux-sandbox/src/linux_run_main.rs`](../../codex-rs/linux-sandbox/src/linux_run_main.rs) | 所有者注册、监督与最后一个所有者退出后的清理 |
+| [`synthetic_mount_identity.rs`](../../codex-rs/linux-sandbox/src/synthetic_mount_identity.rs) | 在注册锁内记录、核对和清除身份信息 |
 | [`arg0/src/lib.rs`](../../codex-rs/arg0/src/lib.rs) | CLI 内置 Linux sandbox 别名分派 |
 
 身份记录依赖创建成功后的写入，因此仍存在创建后、记录前被终止的窗口。
@@ -41,7 +42,7 @@ PID 存在性检查可能因 PID 复用推迟回收，但不能绕过对象身�
 ## 核对与测试
 
 ```sh
-rg -n 'identity.json|cleanup_synthetic_mount_targets|SyntheticMountIdentity' codex-rs/linux-sandbox/src/linux_run_main.rs
+rg -n 'identity.json|cleanup_synthetic_mount_targets|SyntheticMountIdentity' codex-rs/linux-sandbox/src/{linux_run_main,synthetic_mount_identity,synthetic_mount_identity_tests}.rs
 git diff --check
 ```
 

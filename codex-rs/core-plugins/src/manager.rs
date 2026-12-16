@@ -1,3 +1,4 @@
+mod project_skills;
 mod skill_catalog;
 
 #[path = "manager_errors.rs"]
@@ -106,7 +107,6 @@ use codex_config::ConfigLayerStack;
 use codex_config::SkillConfigRules;
 use codex_config::clear_user_plugin;
 use codex_config::set_user_plugin_enabled;
-use codex_config::skill_config_rules_with_project;
 use codex_config::types::PluginConfig;
 use codex_config::types::PluginsConfigToml;
 use codex_config::types::ToolSuggestDisabledTool;
@@ -231,18 +231,6 @@ impl PluginsConfigInput {
             skill_catalog_cwd: None,
             runtime_auth_mode: None,
         }
-    }
-
-    pub fn with_project_config(
-        mut self,
-        project: codex_config::config_toml::ProjectConfig,
-    ) -> Self {
-        self.project_config = Some(project);
-        self
-    }
-
-    pub(crate) fn skill_config_rules(&self) -> SkillConfigRules {
-        skill_config_rules_with_project(&self.config_layer_stack, self.project_config.as_ref())
     }
 
     /// Only grouped catalogs need marketplace priority and plugin descriptions.

@@ -1,7 +1,7 @@
 # Skill 策略维护契约
 
 范围：本地 skill 声明兼容和用户配置覆盖，包括 host、executor 和插件技能。
-核对日期：2026-11-16；工作区版本：`0.169.0`。
+核对日期：2026-12-16；工作区版本：`0.178.0`。
 关键词：skills、policy、frontmatter、projects、executor、plugins、cache。
 配置示例见 [中文使用手册](usage/skills.md)。
 
@@ -42,15 +42,19 @@ cwd 项目条目整体优先于仓库条目，不任意继承父目录或嵌套�
 | 源码 | 责任 |
 | --- | --- |
 | [`skills/src/parser.rs`](../../codex-rs/skills/src/parser.rs) | 共享 frontmatter 解析和声明策略回退 |
-| [`config/src/skills_config.rs`](../../codex-rs/config/src/skills_config.rs) | 选择器、范围顺序、项目键选择和按字段覆盖 |
+| [`config/src/skills_config.rs`](../../codex-rs/config/src/skills_config.rs) | 选择器与启用状态 |
+| [`config/src/skill_policy.rs`](../../codex-rs/config/src/skill_policy.rs) | 范围顺序、项目键选择和按字段覆盖 |
+| [`ext/skills/src/policy.rs`](../../codex-rs/ext/skills/src/policy.rs) | host 与 executor 的策略应用、产品过滤和发现缓存的匹配条件 |
+| [`ext/skills/src/host_policy.rs`](../../codex-rs/ext/skills/src/host_policy.rs) | 在执行环境中选择仓库根目录和项目规则，识别需要信任的仓库技能 |
 | [`ext/skills/src/loader/host_merge.rs`](../../codex-rs/ext/skills/src/loader/host_merge.rs) | host 合并后策略覆盖 |
 | [`ext/skills/src/loader/environment.rs`](../../codex-rs/ext/skills/src/loader/environment.rs) | 环境扫描、V1/V2 发现策略处理 |
 | [`exec-server/src/discoverV2/capability_discoveries.rs`](../../codex-rs/exec-server/src/discoverV2/capability_discoveries.rs) | 独立 executor 的 V2 声明元数据解析 |
-| [`core-plugins/src/loader.rs`](../../codex-rs/core-plugins/src/loader.rs) | 保留原始清单，在有效策略就绪后过滤产品并处理命令优先级 |
+| [`core-plugins/src/plugin_skill_policy.rs`](../../codex-rs/core-plugins/src/plugin_skill_policy.rs) | 保留原始清单，在有效策略就绪后过滤产品并处理命令优先级 |
 | [`core/src/config/edit.rs`](../../codex-rs/core/src/config/edit.rs) | 切换启用状态时保留 policy、内联数组和重复规则 |
 
 本地覆盖在命名空间解析之后、产品过滤之前应用。
 host、executor 各发现路径和插件的缓存身份都需要包含有效规则。
+V1 和 V2 对同一发现结果复用目录时，还要匹配是否需要插件描述。
 共享解析快照保留来源原始策略；覆盖不得写回 skill 文件或 executor 发现源。
 host 快照向 executor 目录准备传递当前工作区规则。
 本地规则并不改写 executor 自身配置。
@@ -59,8 +63,8 @@ host 快照向 executor 目录准备传递当前工作区规则。
 
 测试覆盖选择器顺序、字段继承、工作区隔离、插件命名空间、缓存身份、三条 executor
 发现路径一致性、配置编辑保留字段以及角色权限。
-源文件分别为 `config/src/skills_config_tests.rs`、`ext/skills` 中的 loader/provider 测试、
-`core-plugins` 的 loader 测试及 `core/src/config/edit_tests.rs`。
+主要测试见 `config/src/skill_policy_tests.rs`、`ext/skills/src/host_policy_tests.rs`、
+`ext/skills/src/policy_cache_tests.rs`、`core-plugins/src/plugin_skill_policy_tests.rs` 及 `core/src/config/edit_tests.rs`。
 
 本地覆盖不取消插件市场级安装或产品限制，不控制冻结的 Cloud skill provider。
 外部路径工作区仍受现有 native-cwd loader 契约限制。
@@ -69,7 +73,7 @@ host 快照向 executor 目录准备传递当前工作区规则。
 只读核对：
 
 ```sh
-rg -n 'SkillPolicyOverride|apply_policy|ConfigLayerSource::User|project' codex-rs/config/src/skills_config.rs
+rg -n 'SkillPolicyOverride|apply_policy|ConfigLayerSource::User|project' codex-rs/config/src/{skills_config,skill_policy}.rs
 rg -n 'disable_model_invocation|allow_implicit_invocation' codex-rs/skills/src/parser.rs
 git diff --check
 ```

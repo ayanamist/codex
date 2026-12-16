@@ -15,6 +15,7 @@ mod host_service;
 mod host_snapshot;
 mod invocation;
 mod loader;
+mod policy;
 mod preparation;
 mod prompt_catalog;
 pub mod provider;

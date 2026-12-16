@@ -223,7 +223,8 @@ experimental_bearer_token = 'fake-provider-token'
                     .as_array()
                     .is_some_and(|limits| !limits.is_empty())
             );
-            assert!(app.chat_widget.usage_notice(/*width*/ 100).is_none());
+            assert!(app.chat_widget.usage_notice(/*width*/ 100).is_some());
+            assert!(app.composer_hint(/*width*/ 100).is_none());
             app.chat_widget
                 .update_backend_banner(&super::backend_banner_fallback_tests::fallback_response());
             assert!(app.chat_widget.backend_banner_fallback().is_some());
@@ -409,6 +410,7 @@ experimental_bearer_token = 'fake-provider-token'
                 assert_eq!(params.last().unwrap()["threadId"], serde_json::Value::Null);
             }
             app.chat_widget.handle_key_event(KeyCode::Esc.into());
+            assert!(app.composer_hint(/*width*/ 100).is_none());
         }
     }
     server.shutdown().await?;

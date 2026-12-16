@@ -142,19 +142,18 @@ impl SkillsThreadState {
         providers: &SkillProviders,
         query: SkillListQuery<'_>,
     ) -> SkillCatalog {
-        let skill_config_rules = query.skill_config_rules.clone();
-        let include_plugin_descriptions = query.include_plugin_descriptions;
         if let Some(snapshots) = &query.executor_capability_discovery_v2 {
+            let projection = crate::policy::DiscoveryProjection::from(&query);
             let snapshots = snapshots.clone();
             let (cached, already_observed) = {
                 let state = self
                     .catalog_state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let cached = state.executor_v2_cache.as_ref().filter(|cached| {
-                    cached.skill_config_rules == skill_config_rules
-                        && cached.include_plugin_descriptions == include_plugin_descriptions
-                });
+                let cached = state
+                    .executor_v2_cache
+                    .as_ref()
+                    .filter(|cached| cached.projection == projection);
                 let already_observed =
                     cached.is_some_and(|cached| cached.same_discovery(&snapshots));
                 (
@@ -180,8 +179,7 @@ impl SkillsThreadState {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .executor_v2_cache = Some(CachedExecutorV2Catalog {
                         snapshots,
-                        skill_config_rules,
-                        include_plugin_descriptions,
+                        projection,
                         catalog: catalog.clone(),
                     });
                     catalog
@@ -203,7 +201,7 @@ impl SkillsThreadState {
             }
 
             let key = ExecutorCatalogCacheKey {
-                skill_config_rules,
+                skill_config_rules: query.skill_config_rules.clone(),
                 turn_id: query.turn_id.clone(),
                 roots: query
                     .executor_roots
@@ -235,8 +233,7 @@ impl SkillsThreadState {
         providers: &SkillProviders,
         query: SkillListQuery<'_>,
     ) -> SkillCatalog {
-        let skill_config_rules = query.skill_config_rules.clone();
-        let include_plugin_descriptions = query.include_plugin_descriptions;
+        let projection = crate::policy::DiscoveryProjection::from(&query);
         let discovery = query.executor_capability_discovery.clone();
         let discovery_failed = discovery.as_ref().is_some_and(|discovery| {
             discovery.roots().iter().any(|root| {
@@ -252,8 +249,7 @@ impl SkillsThreadState {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let cached = state.executor_discovery_cache.as_ref().filter(|cached| {
-                cached.skill_config_rules == skill_config_rules
-                    && cached.include_plugin_descriptions == include_plugin_descriptions
+                cached.projection == projection
                     && cached.matches(discovery.as_ref(), query.include_bundled_skills)
             });
             if !discovery_failed && let Some(cached) = cached {
@@ -274,9 +270,8 @@ impl SkillsThreadState {
         // Failed discovery is returned to this caller but is never reused by another request.
         state.executor_discovery_cache =
             discovery.map(|discovery| CachedExecutorDiscoveryCatalog {
-                skill_config_rules,
+                projection,
                 discovery,
-                include_plugin_descriptions,
                 include_bundled_skills,
                 catalog: discovered.clone(),
             });

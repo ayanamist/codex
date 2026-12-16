@@ -18,8 +18,7 @@ impl ExecutorSkillProvider {
     pub(super) fn list_from_discovery_v2(
         &self,
         snapshots: &[ExecutorCapabilityDiscoveryV2Snapshot],
-        rules: &codex_config::SkillConfigRules,
-        include_plugin_descriptions: bool,
+        query: &super::SkillListQuery<'_>,
     ) -> SkillCatalog {
         let mut catalog = SkillCatalog::default();
         for snapshot in snapshots {
@@ -36,7 +35,8 @@ impl ExecutorSkillProvider {
             };
             catalog.warnings.extend(discovered.warnings.clone());
             for plugin in &discovered.plugins {
-                let description = if include_plugin_descriptions && !plugin.skills.is_empty() {
+                let description = if query.include_plugin_descriptions && !plugin.skills.is_empty()
+                {
                     crate::loader::manifest_description(&plugin.files.manifest.contents)
                 } else {
                     None
@@ -47,7 +47,7 @@ impl ExecutorSkillProvider {
                         &plugin.id,
                         &plugin.root,
                         &snapshot.environment_id,
-                        rules,
+                        &query.skill_config_rules,
                     ) else {
                         continue;
                     };
@@ -75,7 +75,7 @@ impl ExecutorSkillProvider {
                     root_id,
                     root_path,
                     &snapshot.environment_id,
-                    rules,
+                    &query.skill_config_rules,
                 ) {
                     catalog.push_entry(entry);
                 }
@@ -100,12 +100,8 @@ impl ExecutorSkillProvider {
             dependencies: skill.dependencies.clone(),
             policy: skill.policy.clone(),
         };
-        rules.apply_policy(
-            &metadata.name,
-            &metadata.path_to_skills_md,
-            &mut metadata.policy,
-        );
-        if !metadata.matches_product_restriction(self.restriction_product) {
+        if !crate::policy::apply_environment_policy(&mut metadata, rules, self.restriction_product)
+        {
             return None;
         }
         Some(catalog_entry_from_skill(

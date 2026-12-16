@@ -153,21 +153,13 @@ pub(crate) async fn load_and_merge_host_skill_roots_with_request_snapshots(
 
     let mut product_filtered_roots = HashSet::new();
     for (_, _, snapshot) in &mut indexed_snapshots {
-        for skill in &mut snapshot.skills {
-            skill_config_rules.apply_policy(
-                &skill.name,
-                &skill.path_to_skills_md,
-                &mut skill.policy,
-            );
-        }
-        if !include_restricted_skills {
-            let count = snapshot.skills.len();
-            snapshot
-                .skills
-                .retain(|skill| skill.matches_product_restriction_for_product(restriction_product));
-            if snapshot.skills.len() != count {
-                product_filtered_roots.insert(snapshot.root.clone());
-            }
+        if crate::policy::apply_host_policy(
+            &mut snapshot.skills,
+            skill_config_rules,
+            restriction_product,
+            include_restricted_skills,
+        ) {
+            product_filtered_roots.insert(snapshot.root.clone());
         }
     }
 

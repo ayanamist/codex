@@ -10895,13 +10895,6 @@
           "config": {
             "$ref": "#/definitions/v2/Config"
           },
-          "hasProjectTrustInputs": {
-            "description": "Whether the requested cwd has project inputs to review before granting trust.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "layers": {
             "items": {
               "$ref": "#/definitions/v2/ConfigLayer"

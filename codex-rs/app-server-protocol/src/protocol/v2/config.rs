@@ -410,7 +410,9 @@ pub struct ConfigReadResponse {
     pub layers: Option<Vec<ConfigLayer>>,
     /// Whether the requested cwd has project inputs to review before granting trust.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    // Private server/TUI wire extension. Keep public generated bindings upstream-compatible.
+    #[schemars(skip)]
+    #[ts(skip)]
     pub has_project_trust_inputs: Option<bool>,
 }
 
@@ -1306,3 +1308,7 @@ pub struct ConfigWarningNotification {
 #[cfg(test)]
 #[path = "config_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_trust_tests.rs"]
+mod project_trust_tests;

@@ -1,3 +1,6 @@
+#[path = "project_trust.rs"]
+mod project_trust;
+
 use codex_app_server_protocol::ApplicationStorageRequirements;
 use std::sync::Arc;
 
@@ -53,7 +56,6 @@ use codex_config::ResidencyRequirement as CoreResidencyRequirement;
 use codex_config::SandboxModeRequirement as CoreSandboxModeRequirement;
 use codex_core::ThreadManager;
 use codex_core::ThreadRegistration;
-use codex_core::config::Config;
 use codex_features::Feature;
 use codex_features::canonical_feature_for_key;
 use codex_features::feature_for_key;
@@ -61,7 +63,6 @@ use codex_model_provider::create_model_provider;
 use codex_plugin::PluginId;
 use codex_protocol::config_types::ForcedLoginMethod;
 use codex_protocol::config_types::WebSearchMode;
-use codex_skills_extension::HostSkillsLoadInput;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -152,25 +153,6 @@ impl ConfigRequestProcessor {
             }
         }
         Ok(response)
-    }
-
-    async fn has_project_trust_inputs(&self, config: &Config) -> bool {
-        config.has_project_trust_inputs().await
-            || !config.active_project.is_trusted()
-                && config.include_skill_instructions
-                && !config.features.enabled(Feature::SkipHostSkillDiscovery)
-                && self
-                    .thread_manager
-                    .skills_service()
-                    .has_repository_skills(
-                        &HostSkillsLoadInput::new(
-                            config.cwd.clone(),
-                            /*effective_skill_roots*/ Vec::new(),
-                            config.config_layer_stack.clone(),
-                        )
-                        .with_project_config(config.active_project.clone()),
-                    )
-                    .await
     }
 
     pub(crate) async fn config_requirements_read(

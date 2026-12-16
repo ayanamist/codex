@@ -82,18 +82,10 @@ impl SkillProvider for ExecutorSkillProvider {
     fn list<'a>(&'a self, query: SkillListQuery<'a>) -> SkillProviderFuture<'a, SkillCatalog> {
         Box::pin(async move {
             if let Some(snapshots) = &query.executor_capability_discovery_v2 {
-                return Ok(self.list_from_discovery_v2(
-                    snapshots,
-                    &query.skill_config_rules,
-                    query.include_plugin_descriptions,
-                ));
+                return Ok(self.list_from_discovery_v2(snapshots, &query));
             }
-            if let Some(discovery) = query.executor_capability_discovery {
-                return Ok(self.list_from_discovery(
-                    &discovery,
-                    &query.skill_config_rules,
-                    query.include_plugin_descriptions,
-                ));
+            if let Some(discovery) = &query.executor_capability_discovery {
+                return Ok(self.list_from_discovery(discovery, &query));
             }
             let mut catalog = SkillCatalog::default();
             for bound in query.executor_roots {
@@ -187,8 +179,7 @@ impl ExecutorSkillProvider {
     fn list_from_discovery(
         &self,
         snapshot: &codex_exec_server::ExecutorCapabilityDiscoverySnapshot,
-        rules: &codex_config::SkillConfigRules,
-        include_plugin_descriptions: bool,
+        query: &SkillListQuery<'_>,
     ) -> SkillCatalog {
         let mut catalog = SkillCatalog::default();
         for root in snapshot.roots() {
@@ -211,8 +202,8 @@ impl ExecutorSkillProvider {
             let outcome = load_environment_skills_from_discovery_with_rules(
                 discovery,
                 self.restriction_product,
-                rules,
-                include_plugin_descriptions,
+                &query.skill_config_rules,
+                query.include_plugin_descriptions,
             );
             catalog.warnings.extend(outcome.warnings);
             let authority =
@@ -225,7 +216,7 @@ impl ExecutorSkillProvider {
                     environment_id,
                     Some(skill.instructions),
                     &self.disabled_skill_paths,
-                    rules,
+                    &query.skill_config_rules,
                 );
                 entry
                     .plugin_description
