@@ -62,6 +62,7 @@ pub(super) async fn open(
     let program = which::which(program)?;
     let output = tokio::process::Command::new(program)
         .args(args)
+        .kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -77,103 +78,10 @@ pub(super) async fn open(
     Ok(())
 }
 
-async fn explorer_path(path: &std::path::Path) -> Result<std::ffi::OsString> {
-    if cfg!(windows) {
-        return Ok(path.as_os_str().to_owned());
-    }
-    let output = tokio::process::Command::new("wslpath")
-        .arg("-w")
-        .arg(path)
-        .output()
-        .await?;
-    if !output.status.success() {
-        return Err(eyre!(
-            "wslpath failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let windows = std::str::from_utf8(&output.stdout)?.trim_end_matches(['\r', '\n']);
-    if windows.is_empty() {
-        return Err(eyre!("wslpath returned an empty path"));
-    }
-    Ok(windows.into())
-}
-
-fn uses_explorer() -> bool {
-    // Footer rendering must not read /proc/version on every frame.
-    static WSL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(codex_utils_path::is_wsl);
-    cfg!(windows) || *WSL
-}
-
-pub(super) fn reveal_label() -> &'static str {
-    // Keep footer wrapping stable across snapshot hosts.
-    if cfg!(test) {
-        "show in folder"
-    } else if uses_explorer() {
-        "show in Explorer"
-    } else if cfg!(target_os = "macos") {
-        "show in Finder"
-    } else {
-        "show in folder"
-    }
-}
-
-pub(super) async fn reveal(path: &PathUri) -> Result<()> {
-    let file = path.to_abs_path()?;
-    let file = file.as_path();
-    if uses_explorer() {
-        let windows = explorer_path(file).await?;
-        // Explorer can return a nonzero status even when it selects the file.
-        let mut child = tokio::process::Command::new("explorer.exe")
-            .arg("/select,")
-            .arg(windows)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        tokio::spawn(async move {
-            let _ = child.wait().await;
-        });
-        return Ok(());
-    }
-    let mut command = if cfg!(target_os = "macos") {
-        let mut command = tokio::process::Command::new("open");
-        command.arg("-R").arg(file);
-        command
-    } else {
-        let uri = url::Url::from_file_path(file).map_err(|_| eyre!("Invalid file path"))?;
-        if tokio::process::Command::new("dbus-send")
-            .args([
-                "--session",
-                "--print-reply",
-                "--dest=org.freedesktop.FileManager1",
-                "/org/freedesktop/FileManager1",
-                "org.freedesktop.FileManager1.ShowItems",
-            ])
-            .arg(format!("array:string:{}", uri.as_str().replace(',', "%2C")))
-            .arg("string:")
-            .output()
-            .await
-            .is_ok_and(|output| output.status.success())
-        {
-            return Ok(());
-        }
-        let mut command = tokio::process::Command::new("xdg-open");
-        command.arg(
-            file.parent()
-                .ok_or_else(|| eyre!("Missing parent directory"))?,
-        );
-        command
-    };
-    let output = command.output().await?;
-    if !output.status.success() {
-        return Err(eyre!(
-            "File manager exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
+pub(super) struct Editor {
+    pub(super) opener: UriBasedFileOpener,
+    pub(super) cwd: PathUri,
+    pub(super) location: Option<SourceLocation>,
 }
 
 #[cfg(test)]
