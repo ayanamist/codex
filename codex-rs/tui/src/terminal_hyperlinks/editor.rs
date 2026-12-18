@@ -1,5 +1,6 @@
 use super::SourceLocation;
 use codex_config::types::UriBasedFileOpener;
+use codex_terminal_detection::TerminalName;
 use std::path::Path;
 use url::Url;
 
@@ -11,7 +12,29 @@ thread_local! {
     static OPENER: std::cell::Cell<UriBasedFileOpener> = const { std::cell::Cell::new(UriBasedFileOpener::None) };
 }
 
+// Noctty reports TERM_PROGRAM=ghostty, including through WSL. Its Windows
+// host rejects editor URI schemes, so Codex owns the modified click.
+pub(crate) fn handles_editor_clicks() -> bool {
+    handles_editor_clicks_for(
+        codex_terminal_detection::terminal_info().name,
+        cfg!(windows) || crate::terminal_capabilities::is_wsl_session(),
+    )
+}
+
+fn handles_editor_clicks_for(terminal: TerminalName, windows_host: bool) -> bool {
+    windows_host && terminal == TerminalName::Ghostty
+}
+
 pub(crate) fn set_file_opener(opener: UriBasedFileOpener) {
+    set_terminal_opener(opener, handles_editor_clicks());
+}
+
+fn set_terminal_opener(opener: UriBasedFileOpener, internal: bool) {
+    let opener = if internal {
+        UriBasedFileOpener::None
+    } else {
+        opener
+    };
     #[cfg(not(test))]
     {
         *OPENER
@@ -109,7 +132,10 @@ fn editor_links_use_source_directory_and_location() {
 #[cfg(all(test, unix))]
 #[test]
 fn markdown_document_osc8_preserves_reader_navigation() {
-    set_file_opener(UriBasedFileOpener::VsCode);
+    set_terminal_opener(
+        UriBasedFileOpener::VsCode,
+        handles_editor_clicks_for(TerminalName::VsCode, true),
+    );
     let lines =
         crate::markdown_render::render_markdown_lines_with_width_cwd_and_hidden_link_destinations(
             "[source](src/main.rs#L42) and src/lib.rs:7-9",
@@ -131,6 +157,20 @@ fn markdown_document_osc8_preserves_reader_navigation() {
         Some(super::ReaderLink::Document(_))
     ));
     assert_eq!(link.interaction_destination(), None);
+    set_terminal_opener(
+        UriBasedFileOpener::VsCode,
+        handles_editor_clicks_for(TerminalName::Ghostty, false),
+    );
+    assert!(link.terminal_destination().is_some());
+    set_terminal_opener(
+        UriBasedFileOpener::VsCode,
+        handles_editor_clicks_for(TerminalName::Ghostty, true),
+    );
+    assert_eq!(link.terminal_destination(), None);
+    assert!(matches!(
+        link.reader_destination(true),
+        Some(super::ReaderLink::Document(_))
+    ));
     set_file_opener(UriBasedFileOpener::None);
     assert_eq!(link.terminal_destination(), None);
 }

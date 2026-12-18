@@ -725,8 +725,12 @@ async fn document_preview_scenario() -> Result<()> {
     for ch in ['o', 'f'] {
         let action = doc
             .path_actions
-            .desktop_key(KeyCode::Char(ch).into(), &app.keymap)
-            .unwrap();
+            .desktop_key(KeyCode::Char(ch).into(), &app.keymap);
+        if ch == 'o' && crate::terminal_capabilities::is_wsl_session() {
+            assert!(action.is_none());
+            continue;
+        }
+        let action = action.expect("available image action");
         let areas: Vec<_> = doc
             .path_actions
             .targets
@@ -1068,7 +1072,8 @@ size 123
     tx.send(Err("No supported app. Use Finder.")).unwrap();
     let failed = side_frame(&mut app, &mut tui, size)?;
     assert!(!failed.contains("copy path"), "{failed}");
-    assert_eq!(shortcuts(&app), [true, true]);
+    let viewer_actions = [!crate::terminal_capabilities::is_wsl_session(), true];
+    assert_eq!(shortcuts(&app), viewer_actions);
     let (tx, rx) = oneshot::channel();
     app.sidebar_mut()
         .active_document()
@@ -1080,7 +1085,7 @@ size 123
     };
     side_frame(&mut app, &mut tui, size)?;
     assert!(tx.is_closed());
-    assert_eq!(shortcuts(&app), [true, true]);
+    assert_eq!(shortcuts(&app), viewer_actions);
     server.shutdown().await?;
     Ok(())
 }

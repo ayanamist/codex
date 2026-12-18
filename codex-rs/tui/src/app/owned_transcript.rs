@@ -1837,6 +1837,7 @@ impl App {
                 });
             } else if let ViewAction::OpenDocument(link) = action
                 && let Some(source) = self.current_displayed_thread_id()
+                && !self.try_edit_transcript_link(tui, app_server, source, &link, event)
             {
                 self.app_event_tx.send(AppEvent::OpenSidebarDocument {
                     backend_id: app_server.backend_id(),

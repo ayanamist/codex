@@ -6,6 +6,18 @@
 
 在 Codex 对话区域中，普通单击链接会由 Codex 在鼠标松开时打开；无需按 Ctrl。拖动产生选区时不会打开链接。该行为适用于交互式对话视图；终端自身的历史滚动区域由终端管理。
 
+## Noctty 中打开本地文件
+
+2026-12-18，版本 `0.179.0`。在全屏对话中，启用 `[features]` 下的 `tui_workspace` 后，普通单击受支持的本地文件链接可打开侧边栏。用 `codex features list` 检查开关，也可以用 `codex --enable tui_workspace` 临时启用。关闭工作区或使用终端原生滚动模式时，侧边栏不可用。
+
+[Noctty 的 Win32 链接检查](https://github.com/amanthanvi/noctty/blob/1f9dd76422c72a2a70a8dfd199d6a8e29c80a3cc/src/apprt/win32/app.zig#L11166-L11191)拒绝 `vscode://` 等编辑器协议。它默认设置 [`TERM_PROGRAM=ghostty`](https://github.com/amanthanvi/noctty/blob/1f9dd76422c72a2a70a8dfd199d6a8e29c80a3cc/src/termio/Exec.zig#L1061)，并通过 WSLENV 传入 WSL。因此，[文件链接渲染](../../../codex-rs/tui/src/terminal_hyperlinks/editor.rs)在 Windows 或 WSL 中识别到 Ghostty 时保留内部预览，省略编辑器 OSC 8 链接。此判断也会影响在这些环境中同样标识为 Ghostty 的其他终端。网页链接不受此限制。
+
+在 Noctty 的本地全屏对话里，普通单击打开侧边栏，**Ctrl+单击** 直接在 `file_opener` 指定的编辑器中打开文本文件。两种操作都需要启用 `tui_workspace`。按下 Ctrl 和鼠标左键时，Codex 使用来源会话的工作目录、文件路径及起始行列启动编辑器，不需要先打开预览。也可以在文本预览中按 `o`。
+
+[点击处理](../../../codex-rs/tui/src/app/owned_transcript.rs)在禁用编辑器、远端工作区或本地桌面不可用时沿用预览操作。[编辑器启动逻辑](../../../codex-rs/tui/src/app/sidebar_document/opener.rs)会检查文件身份和文本内容，直接打开受本地文本快照的 8 MiB 限制。文件不可编辑、已被替换或启动失败时，Codex 显示错误。
+
+可在 `codex-rs` 下运行 `TERM_PROGRAM=ghostty RUST_MIN_STACK=33554432 cargo test -p codex-tui --lib -- terminal_hyperlinks::editor transcript_view::input::tests app::sidebar_document app::link_hover`，分别检查链接目标和鼠标事件。真实终端中的点击与编辑器启动仍需交互验证。
+
 ## VS Code 修饰键点击
 
 在 VS Code 集成终端中，Ctrl/Cmd+点击屏幕上实际带有 OSC 8 标记的链接，由终端负责打开。Codex 消费终端转发的同一次按下和释放事件，避免再次打开地址。普通点击继续由 Codex 处理；没有 OSC 8 标记的内部文档或会话链接继续走程序内导航。
@@ -22,7 +34,7 @@
 
 ```bash
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib \
-  -E 'test(app::link_hover) | test(transcript_view::input_tests)'
+  -E 'test(app::link_hover) | test(transcript_view::input::tests)'
 git diff --check
 ```
 

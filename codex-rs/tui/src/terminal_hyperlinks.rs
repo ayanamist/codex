@@ -5,6 +5,7 @@
 
 pub(crate) mod bidi;
 mod editor;
+pub(crate) use editor::handles_editor_clicks;
 pub(crate) use editor::set_file_opener;
 mod paragraph;
 mod source;
