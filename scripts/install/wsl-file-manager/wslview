@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Open URLs and WSL paths using the Windows default application."""
+
+import argparse
+import base64
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from urllib.parse import unquote, urlsplit
+
+VERSION = "1.1.0"
+
+
+def windows_path(value):
+    """Convert a Linux path without inspecting or fetching its contents."""
+    return subprocess.run(
+        ["wslpath", "-a", "-w", value], check=True,
+        text=True, stdout=subprocess.PIPE,
+    ).stdout.rstrip("\r\n")
+
+
+def target(value):
+    if not value or "\0" in value:
+        raise ValueError("target must be nonempty and contain no NUL")
+    # Check drive letters before generic URI schemes.
+    if re.match(r"^[A-Za-z]:[\\/]", value) or value.startswith("\\\\"):
+        return value
+    if value.lower().startswith("file:"):
+        uri = urlsplit(value)
+        if uri.query or uri.fragment:
+            raise ValueError("file URI query/fragment must be percent-encoded as part of the path")
+        path = unquote(uri.path, encoding="utf-8", errors="strict")
+        if uri.netloc and uri.netloc.lower() != "localhost":
+            return "\\\\" + uri.netloc + path.replace("/", "\\")
+        if re.match(r"^/[A-Za-z]:/", path):
+            return path[1:].replace("/", "\\")
+        if not path.startswith("/"):
+            raise ValueError("file URI must contain an absolute path")
+        return windows_path(path)
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value):
+        return value
+    return windows_path(value)
+
+
+def powershell_script(targets):
+    # PowerShell single-quoted strings interpret only doubled apostrophes.
+    # EncodedCommand also avoids a second layer of Windows argv quoting.
+    quoted = ["'" + item.replace("'", "''") + "'" for item in targets]
+    return (
+        "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; try { "
+        + "; ".join("Start-Process -FilePath " + item for item in quoted)
+        + " } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Open URLs, files and directories with the Windows default application.",
+        epilog="No URL requests, registry probes or configuration writes are performed.",
+    )
+    parser.add_argument("-v", "--version", action="version", version="wslview " + VERSION)
+    # Accepted only for compatibility with the old wslview CLI; this is a no-op.
+    # This implementation never validates URLs, so the parsed value is unused.
+    parser.add_argument("-s", "--skip-validation-check", action="store_true",
+                        help="compatibility option; URL validation is always skipped")
+    parser.add_argument("-E", "--engine", choices=["powershell"], default="powershell",
+                        help="launch engine (powershell)")
+    parser.add_argument("--select", action="store_true", help="select local files in Explorer")
+    parser.add_argument("targets", nargs="+", metavar="URL_OR_PATH")
+    args = parser.parse_args(argv)
+    try:
+        if args.select:
+            explorer = "/mnt/c/Windows/explorer.exe"
+            for item in args.targets:
+                if item.startswith("file:"):
+                    uri = urlsplit(item)
+                    if uri.netloc not in ("", "localhost") or uri.query or uri.fragment or not uri.path.startswith("/"):
+                        raise ValueError("expected local file URI")
+                    item = unquote(uri.path, errors="strict")
+                path = Path(item).absolute()
+                if not path.exists():
+                    raise ValueError(f"missing local file: {path}")
+                # Explorer may return nonzero even on successful selection.
+                subprocess.run([explorer, "/select,", windows_path(str(path))], timeout=8)
+            return 0
+        executable = shutil.which("powershell.exe")
+        if not executable:
+            candidate = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+            if candidate.is_file():
+                executable = str(candidate)
+        if not executable:
+            raise ValueError("Windows PowerShell not found; add powershell.exe to PATH")
+        converted = [target(value) for value in args.targets]
+        encoded = base64.b64encode(powershell_script(converted).encode("utf-16le")).decode("ascii")
+        result = subprocess.run([
+            executable, "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-EncodedCommand", encoded,
+        ])
+        return result.returncode if result.returncode >= 0 else 1
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print("wslview: " + str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

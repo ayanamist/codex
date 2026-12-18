@@ -45,7 +45,33 @@ git diff --check
 
 WSL 要在 Explorer 中选中文件，需要本机提供将 FileManager1 请求转交 Explorer 的服务，并启用 Windows 互操作。Codex 不安装该服务。文件操作要求直连本地终端，SSH 和终端复用器等环境可能隐藏操作。
 
-验证命令：
+### 在新 WSL 环境中安装 FileManager1 和配置默认应用
+
+以日常使用的 WSL 用户运行[安装脚本](../../../scripts/install/wsl-file-manager/install.py)，无需 sudo。可以单独复制整个 `scripts/install/wsl-file-manager/` 目录。从仓库根目录执行以下命令即可安装并验证 Explorer 是否选中当前文件。
+
+```bash
+/usr/bin/python3 scripts/install/wsl-file-manager/install.py
+dbus-send --session --print-reply --dest=org.freedesktop.FileManager1 \
+  /org/freedesktop/FileManager1 org.freedesktop.FileManager1.ShowItems \
+  "array:string:$(/usr/bin/python3 -c 'from pathlib import Path; print(Path("AGENTS.md").resolve().as_uri())')" string:
+```
+
+需要可用的用户 D-Bus 会话、系统 Python 的 `python3-dbus` 和 `python3-gi`、`wslpath` 及 `/mnt/c/Windows/explorer.exe`。系统依赖需预先具备。通过 Windows 默认应用打开文件和网页还需要 Windows PowerShell。
+
+安装脚本保留系统的 `xdg-open`，通过 MIME 关联选择默认应用。没有 DISPLAY 或 WSLg 时，系统的 `xdg-open` 可能跳过 MIME 分发，可直接运行 `~/.local/bin/wslview .` 打开当前目录。FileManager1 定位文件不依赖 DISPLAY。
+
+脚本在用户应用目录注册 `wslview.desktop`，将 `${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list` 中的目录、HTTP、HTTPS、HTML 和 XHTML 默认关联设为该应用，保留其他关联。已有 MIME 配置在修改前自动备份。可用以下命令验证。
+
+```bash
+command -v xdg-open
+xdg-mime query default inode/directory
+xdg-mime query default x-scheme-handler/https
+xdg-open .
+```
+
+脚本将 `wslview` 和 `wsl-file-manager` 安装到当前用户的 `~/.local/bin`，在 `${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services` 生成包含当前用户绝对路径的服务文件。D-Bus 按需启动服务，空闲 60 秒后退出。重复安装会跳过相同文件。除 MIME 配置外，遇到内容不同的文件时默认停止，核对后可追加 `--force` 备份为同目录的 `.bak` 再替换。已有备份不会被覆盖。
+
+### 仓库验证
 
 ```bash
 python3 .cache/remote-dev/remote-dev.py test -p codex-tui --lib \

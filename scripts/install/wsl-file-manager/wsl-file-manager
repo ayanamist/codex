@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""User-session FileManager1 bridge for local WSL files."""
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+NAME = "org.freedesktop.FileManager1"
+DBusGMainLoop(set_as_default=True)
+loop = GLib.MainLoop()
+
+
+def local_path(value, folder):
+    uri = urlsplit(value)
+    path = Path(unquote(uri.path, errors="strict"))
+    if (uri.scheme != "file" or uri.netloc not in ("", "localhost")
+            or uri.query or uri.fragment or not path.is_absolute()
+            or not (path.is_dir() if folder else path.exists())):
+        raise dbus.exceptions.DBusException("Expected an existing local file URI",
+                                            name="org.freedesktop.DBus.Error.InvalidArgs")
+    return str(path)
+
+
+class Manager(dbus.service.Object):
+    timer = None
+
+    def reset(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        self.timer = GLib.timeout_add_seconds(60, loop.quit)
+
+    def launch(self, uris, folder):
+        self.reset()
+        paths = [local_path(uri, folder) for uri in uris]
+        if paths:
+            cmd = [str(Path.home() / ".local/bin/wslview")]
+            if not folder:
+                cmd.append("--select")
+            subprocess.run([*cmd, "--", *paths], check=True, timeout=12)
+
+    @dbus.service.method(NAME, in_signature="ass", out_signature="")
+    def ShowItems(self, uris, startup_id):
+        self.launch(uris, False)
+
+    @dbus.service.method(NAME, in_signature="ass", out_signature="")
+    def ShowFolders(self, uris, startup_id):
+        self.launch(uris, True)
+
+    @dbus.service.method(NAME, in_signature="ass", out_signature="")
+    def ShowItemProperties(self, uris, startup_id):
+        raise dbus.exceptions.DBusException("Properties unavailable",
+                                            name="org.freedesktop.DBus.Error.NotSupported")
+
+
+name = dbus.service.BusName(NAME, bus=dbus.SessionBus(), do_not_queue=True)
+manager = Manager(name, "/org/freedesktop/FileManager1")
+manager.reset()
+loop.run()
