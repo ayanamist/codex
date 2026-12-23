@@ -1,4 +1,5 @@
 use super::*;
+use crate::linux_run_main::tests::register_synthetic_mount_targets;
 use crate::linux_run_main::*;
 use pretty_assertions::assert_eq;
 
@@ -51,6 +52,13 @@ fn abandon_synthetic_mount_registrations(registrations: &[SyntheticMountTargetRe
             registration.marker_dir.join(owner_pid.to_string()),
         )
         .expect("abandon owner marker");
+        if let Some(owned) = &registration.owned {
+            std::fs::rename(
+                owned.marker_dir.join(&registration.pid),
+                owned.marker_dir.join(owner_pid.to_string()),
+            )
+            .expect("abandon object marker");
+        }
     }
 }
 
@@ -86,7 +94,8 @@ fn cleanup_synthetic_mount_targets_preserves_unrecorded_directory_after_owner_is
     )
     .expect("write legacy marker");
     abandon_synthetic_mount_registrations(&[SyntheticMountTargetRegistration {
-        target: crate::bwrap::SyntheticMountTarget::missing_empty_directory(&path),
+        pid: std::process::id().to_string(),
+        owned: None,
         marker_file: marker_dir.join(std::process::id().to_string()),
         marker_dir,
     }]);
@@ -134,8 +143,9 @@ fn cleanup_synthetic_mount_targets_preserves_modified_directory_after_owner_is_k
         crate::bwrap::SyntheticMountTarget::missing_empty_directory(&path),
     ])
     .expect("register targets");
-    let identity = read_synthetic_mount_identity(&registrations[0].marker_dir)
-        .expect("recorded mount identity");
+    let identity =
+        read_synthetic_mount_identity(&registrations[0].owned.as_ref().unwrap().marker_dir)
+            .expect("recorded mount identity");
     abandon_synthetic_mount_registrations(&registrations);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
         .expect("change directory permissions");
@@ -171,23 +181,25 @@ fn cleanup_synthetic_mount_targets_waits_for_live_owner_before_reclaiming_leak()
     let targets = workspace_synthetic_mount_targets(workspace.path());
     let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     abandon_synthetic_mount_registrations(&registrations);
+    let live_path = targets
+        .iter()
+        .find(|target| synthetic_mount_marker_dir(target.path()) == registrations[0].marker_dir)
+        .unwrap()
+        .path()
+        .to_owned();
     let active_marker = registrations[0].marker_dir.join("1");
     std::fs::write(&active_marker, SYNTHETIC_MOUNT_MARKER_SYNTHETIC).expect("write live marker");
 
     let targets = workspace_synthetic_mount_targets(workspace.path());
     let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
-    let live_target = registrations
-        .iter()
-        .find(|registration| registration.marker_dir.join("1") == active_marker)
-        .expect("live target");
-    assert!(live_target.target.path().exists());
+    assert!(live_path.exists());
 
     std::fs::remove_file(active_marker).expect("remove live marker");
     let targets = workspace_synthetic_mount_targets(workspace.path());
     let registrations = register_synthetic_mount_targets(&targets).expect("register targets");
     cleanup_synthetic_mount_targets(&registrations);
-    assert!(!live_target.target.path().exists());
+    assert!(!live_path.exists());
 }
 
 #[test]
@@ -206,6 +218,9 @@ fn cleanup_synthetic_mount_targets_preserves_nonempty_file_even_with_matching_id
     );
     std::fs::write(
         registrations[0]
+            .owned
+            .as_ref()
+            .unwrap()
             .marker_dir
             .join(SYNTHETIC_MOUNT_IDENTITY_FILE),
         serde_json::to_vec(&identity).expect("serialize identity"),

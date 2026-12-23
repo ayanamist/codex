@@ -139,14 +139,9 @@ impl App {
                 let location = doc.location;
                 let path = doc.path.clone();
                 let original = original_path.clone();
-                let backend = doc.backend;
                 if doc.path_actions.local_file != Some(file)
                     || doc.path_actions.desktop.is_pending()
-                    || self.reconnect.offline
-                    || self.app_server_target.uses_remote_workspace()
-                    || self.thread_backend_id(thread) != Some(backend)
-                    || !crate::projectless::has_only_local_environments(&self.environment_manager)
-                    || !server.can_use_local_desktop()
+                    || !self.can_open_on_desktop(server, thread)
                 {
                     return;
                 }
@@ -176,7 +171,14 @@ impl App {
                     return;
                 };
                 doc.path_actions.desktop = DesktopRequest::start(
-                    tui, server, thread, original, path, file, action, editor,
+                    tui,
+                    server,
+                    thread,
+                    original,
+                    path,
+                    Some(file),
+                    action,
+                    editor,
                 );
             }
         }

@@ -127,9 +127,8 @@ impl ConfigRequestProcessor {
                 return Err(err);
             }
         };
-        let mut response =
-            ConfigManager::config_read_response(&config.config_layer_stack, params.include_layers)
-                .map_err(map_error)?;
+        let mut response = ConfigManager::config_read_response(&config.config_layer_stack, &params)
+            .map_err(map_error)?;
         if params.include_layers && params.cwd.is_some() {
             response.has_project_trust_inputs =
                 Some(Box::pin(self.has_project_trust_inputs(&config)).await);

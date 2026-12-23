@@ -25,6 +25,7 @@ pub(crate) struct LocalSettings {
     pub(crate) transcript_mode: TranscriptMode,
     pub(crate) history: History,
     pub(crate) file_opener: codex_config::types::UriBasedFileOpener,
+    pub(crate) log_dir: Option<AbsolutePathBuf>,
     pub(crate) notices: Notice,
     pub(crate) custom_notification_filters: bool,
     pub(crate) codex_home: AbsolutePathBuf,
@@ -36,6 +37,13 @@ impl LocalSettings {
         self.tui
             .max_conversation_width
             .map_or(available_width, |max_width| available_width.min(max_width))
+    }
+
+    pub(crate) fn log_root(&self) -> std::path::PathBuf {
+        self.log_dir.as_ref().map_or_else(
+            || self.codex_home.join("log").to_path_buf(),
+            AbsolutePathBuf::to_path_buf,
+        )
     }
 
     pub(crate) fn workspace_enabled(&self, config: &Config) -> bool {
@@ -74,6 +82,13 @@ impl LocalSettings {
             file_opener: config
                 .file_opener
                 .unwrap_or(codex_config::types::UriBasedFileOpener::VsCode),
+            log_dir: bootstrap
+                .config_layer_stack
+                .requirements()
+                .log_dir
+                .as_ref()
+                .map(|required| required.value.clone())
+                .or_else(|| config.log_dir.clone()),
             notices: config.notice.clone().unwrap_or_default(),
             custom_notification_filters: custom_notification_filters(&bootstrap.config_layer_stack),
             user_config_path: bootstrap

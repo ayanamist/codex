@@ -7,6 +7,7 @@ use codex_exec_server::EnvironmentAccessKey;
 use codex_protocol::protocol::Product;
 use codex_protocol::protocol::SkillScope;
 use codex_skills::LoadedSkillRoot;
+use codex_skills::SkillMetadata;
 use codex_skills::SkillRootSnapshots;
 use codex_utils_path_uri::PathUri;
 use codex_utils_plugins::PluginSkillRoot;
@@ -207,12 +208,53 @@ pub(crate) async fn load_and_merge_host_skill_roots_with_request_snapshots(
             .into_iter()
             .map(|(_, _, snapshot)| snapshot)
             .collect(),
+        skill_config_rules,
     );
     outcome.product_filtered_roots = product_filtered_roots;
     outcome
 }
 
-fn merge_host_skill_root_snapshots(snapshots: Vec<HostSkillRootSnapshot>) -> SkillLoadOutcome {
+// Match same-named curated plugins by service ID. Never let a replacement
+// broaden invocation permissions or bypass a disabled system skill.
+fn dedup_bundled_skills(skills: &mut Vec<SkillMetadata>, rules: &codex_config::SkillConfigRules) {
+    const REPLACEMENTS: &[(&str, &str)] =
+        &[("review-agent", "plugins_6b0f3db8fa94819183ad2c18318fcd06")];
+    for &(name, remote_id) in REPLACEMENTS {
+        let bundled = |s: &SkillMetadata| s.scope == SkillScope::System && s.name == name;
+        let fallback = skills.iter().find(|s| bundled(s));
+        let disabled = fallback.is_some_and(|s| {
+            rules
+                .resolve_disabled_paths([(name, &s.path_to_skills_md)])
+                .contains(&s.path_to_skills_md)
+        });
+        let implicit = fallback.is_some_and(SkillMetadata::allows_implicit_invocation);
+        let plugin = format!("{name}@openai-curated-remote");
+        let hosted = format!("{name}:{name}");
+        let mut selected = false;
+        skills.retain(|s| {
+            if s.plugin_id.as_deref() != Some(plugin.as_str()) || s.name != hosted {
+                return true;
+            }
+            if selected
+                || disabled
+                || s.remote_plugin_id.as_deref() != Some(remote_id)
+                || (!implicit && s.allows_implicit_invocation())
+            {
+                return false;
+            }
+            selected = true;
+            true
+        });
+        if selected {
+            skills.retain(|s| !bundled(s));
+        }
+    }
+}
+
+fn merge_host_skill_root_snapshots(
+    snapshots: Vec<HostSkillRootSnapshot>,
+    rules: &codex_config::SkillConfigRules,
+) -> SkillLoadOutcome {
     let mut skills = Vec::new();
     let mut errors = Vec::new();
     let mut skill_roots = Vec::new();
@@ -244,6 +286,7 @@ fn merge_host_skill_root_snapshots(snapshots: Vec<HostSkillRootSnapshot>) -> Ski
 
     let mut seen_paths = HashSet::new();
     skills.retain(|skill| seen_paths.insert(skill.path_to_skills_md.clone()));
+    dedup_bundled_skills(&mut skills, rules);
     let retained_paths = skills
         .iter()
         .map(|skill| skill.path_to_skills_md.clone())

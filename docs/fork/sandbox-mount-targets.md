@@ -1,7 +1,7 @@
 # Linux 沙箱清理维护契约
 
 范围：Linux bubblewrap 文件系统沙箱的临时挂载点。
-核对日期：2026-12-16；工作区版本：`0.178.0`。
+核对日期：2026-12-23。工作区版本为 `0.180.0`。
 关键词：bubblewrap、bwrap、identity、inode、SIGKILL、cleanup。
 用户可见行为见 [中文使用手册](usage/linux-sandbox.md)。
 
@@ -12,17 +12,17 @@
 监督辅助进程负责注册所有者和回收；最后一个活跃所有者正常退出时执行清理。
 
 辅助程序尝试在启动 bubblewrap 前创建缺失挂载点，文件使用排他创建。
-成功创建后，在进程标记旁的 `identity.json` 保存设备号、inode 和纳秒级 ctime，
+成功创建后，在按父目录和挂载点设备号、inode 定位的对象目录中，用 `identity.json` 保存设备号、inode 和纳秒级 ctime，
 通过临时文件加 rename 写入，避免暴露半份身份记录。
 
 后续注册即使观察到路径已经存在，只要不存在活跃所有者，且保存身份与当前对象匹配，
-就可以回收先前异常退出留下的占位。必须遵守：
+且原始文件名一致，就可以接管先前异常退出留下的占位。清理时由上游逻辑通过父目录和叶节点文件描述符复核对象，保留对并发所有者的租约检查。
 
 - 真实预存对象、被替换对象和修改后的对象保留。
 - 文件还必须是空的普通文件，防止粗粒度时间戳漏掉写入。
 - 目录只做非递归删除，非空目录不能递归清理。
 - 过期 PID 标记不足以证明对象归属。
-- 无身份记录时保留原有正常清理语义，但不能据此回收历史遗留对象。
+- 无身份记录时保留原有正常清理语义。旧版按路径保存的身份记录不能用于接管遗留对象。
 
 ## 源码与限制
 
@@ -42,7 +42,7 @@ PID 存在性检查可能因 PID 复用推迟回收，但不能绕过对象身�
 ## 核对与测试
 
 ```sh
-rg -n 'identity.json|cleanup_synthetic_mount_targets|SyntheticMountIdentity' codex-rs/linux-sandbox/src/{linux_run_main,synthetic_mount_identity,synthetic_mount_identity_tests}.rs
+rg -n 'identity.json|register_mounts|release_targets|SyntheticMountIdentity' codex-rs/linux-sandbox/src/{linux_run_main,synthetic_mount_identity,synthetic_mount_identity_tests}.rs
 git diff --check
 ```
 
