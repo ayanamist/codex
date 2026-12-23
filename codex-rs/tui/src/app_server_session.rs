@@ -2001,17 +2001,64 @@ impl AppServerSession {
                 reported_workspace_roots(&response.thread, &response.runtime_workspace_roots),
                 /*local_start*/ false,
             );
-            cwd.as_ref().ok() != Some(&parent.cwd)
-                || roots.as_ref() != Ok(&parent.roots)
-                || (selected_profile.is_none()
-                    && (response.active_permission_profile.clone().map(Into::into)
-                        != parent.active
-                        || response.approval_policy != parent.policy
-                        || response.approvals_reviewer.to_core() != parent.reviewer
-                        || !response
-                            .sandbox
-                            .permission_profile_for_cwd(&parent.cwd)
-                            .is_ok_and(|child| child == parent.profile)))
+            let mut mismatched_fields = Vec::new();
+            match &cwd {
+                Err(_) => mismatched_fields.push("cwd_decode"),
+                Ok(path) if path != &parent.cwd => mismatched_fields.push("cwd"),
+                Ok(_) => {}
+            }
+            match &roots {
+                Err(_) => mismatched_fields.push("workspace_roots_decode"),
+                Ok(paths) if paths != &parent.roots => mismatched_fields.push("workspace_roots"),
+                Ok(_) => {}
+            }
+            if selected_profile.is_none() {
+                if response.active_permission_profile.clone().map(Into::into) != parent.active {
+                    mismatched_fields.push("active_permission_profile");
+                }
+                if response.approval_policy != parent.policy {
+                    mismatched_fields.push("approval_policy");
+                }
+                if response.approvals_reviewer.to_core() != parent.reviewer {
+                    mismatched_fields.push("approvals_reviewer");
+                }
+                match response.sandbox.permission_profile_for_cwd(&parent.cwd) {
+                    Err(_) => mismatched_fields.push("sandbox_decode"),
+                    Ok(child) if child != parent.profile => {
+                        mismatched_fields.push("sandbox");
+                        if child.file_system_sandbox_policy()
+                            != parent.profile.file_system_sandbox_policy()
+                        {
+                            mismatched_fields.push("filesystem");
+                        }
+                        if child.network_sandbox_policy() != parent.profile.network_sandbox_policy()
+                        {
+                            mismatched_fields.push("network");
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+            if !mismatched_fields.is_empty() {
+                // The rejected child may be deleted below. Keep paths and permission rules out of logs.
+                tracing::warn!(
+                    %thread_id,
+                    child_id = %response.thread.id,
+                    ?presentation,
+                    ?mismatched_fields,
+                    pending_selection = selected_profile.is_some(),
+                    parent_roots = parent.roots.len(),
+                    child_roots = roots.as_ref().ok().map(Vec::len),
+                    parent_profile = ?parent.active,
+                    child_profile = ?response.active_permission_profile,
+                    parent_policy = ?parent.policy,
+                    child_policy = ?response.approval_policy,
+                    parent_reviewer = ?parent.reviewer,
+                    child_reviewer = ?response.approvals_reviewer,
+                    "fork response mismatch"
+                );
+            }
+            !mismatched_fields.is_empty()
         } else if let ForkPermissionMode::Launch(choices) = &permission_mode {
             let layers = &config.config_layer_stack;
             let requirements = layers.requirements();
@@ -2084,6 +2131,17 @@ impl AppServerSession {
                 .map(crate::config_update::directory_spelling)
                 != expected_cwd;
         if mismatch || changed_environments || changed_cwd {
+            if !matches!(config_source, ForkConfigSource::Session(Some(_))) {
+                tracing::warn!(
+                    %thread_id,
+                    child_id = %response.thread.id,
+                    ?presentation,
+                    launch_permissions_mismatch = mismatch,
+                    changed_environments,
+                    changed_cwd,
+                    "fork response mismatch"
+                );
+            }
             if let Ok(child) = ThreadId::from_string(&response.thread.id)
                 && child != thread_id
             {
@@ -5575,6 +5633,66 @@ mod tests {
 
         assert_eq!(resumed.session.service_tier, None);
         app_server.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn side_fork_logs_rejected_snapshot_before_cleanup() -> Result<()> {
+        let codex_home = tempfile::tempdir().expect("tempdir");
+        let config = build_config(&codex_home).await;
+        let source_thread_id = ThreadId::from_string(
+            &create_fake_rollout(
+                codex_home.path(),
+                "2025-01-05T12-00-00",
+                "2025-01-05T12:00:00Z",
+                "Saved user message",
+                Some(config.model_provider_id.as_str()),
+                /*git_info*/ None,
+            )
+            .expect("create source rollout"),
+        )?;
+        let local_settings = crate::test_support::client_settings(&config);
+        let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
+        let resumed = app_server
+            .resume_thread(
+                &local_settings,
+                config.clone(),
+                source_thread_id,
+                ResumeModelSettings::RestoreFromThread,
+            )
+            .await?;
+        let mut parent = (*resumed.session.confirmed_permissions.unwrap()).clone();
+        parent.cwd = test_path_buf("/private-fork-test-path").abs().into();
+        let root = tempfile::tempdir()?;
+        let (files, guard) = crate::session_logs::start(root.path().to_owned());
+        use tracing_subscriber::layer::SubscriberExt;
+        let subscriber = tracing_subscriber::registry().with(files);
+        let result = {
+            let _subscriber = tracing::subscriber::set_default(subscriber);
+            app_server
+                .fork_side_thread(
+                    &local_settings,
+                    config,
+                    Some(&parent),
+                    source_thread_id,
+                    /*selected_profile*/ None,
+                    SideChatStorage::Temporary,
+                )
+                .await
+        };
+        drop(guard);
+        app_server.shutdown().await?;
+        let error = result.err().expect("mismatched fork must be rejected");
+        assert!(error.to_string().contains("did not confirm"), "{error}");
+        let file = root.path().join("tui").read_dir()?.next().unwrap()?;
+        let log = std::fs::read_to_string(file.path())?;
+        let line = log
+            .lines()
+            .find(|line| line.contains("fork response mismatch"))
+            .expect("fork diagnostic");
+        assert!(line.contains(&source_thread_id.to_string()));
+        assert!(line.contains("\"cwd\""));
+        assert!(!line.contains("private-fork-test-path"));
         Ok(())
     }
 
