@@ -609,7 +609,8 @@ struct AppServerCommand {
     #[arg(long = "stdio", conflicts_with = "listen")]
     stdio: bool,
 
-    /// Enable remote control for this app-server process without changing persistence.
+    /// Enable remote control for the server lifetime without changing persistence.
+    /// A shared daemon can outlive this client.
     #[arg(long = "remote-control", hide = true)]
     remote_control: bool,
 
@@ -622,8 +623,8 @@ struct AppServerCommand {
 
     /// Controls whether analytics are enabled by default.
     ///
-    /// Analytics are disabled by default for app-server. Users have to explicitly opt in
-    /// via the `analytics` section in the config.toml file.
+    /// Private app servers default to disabled. Shared stdio connections use the
+    /// daemon's analytics settings regardless of this flag.
     ///
     /// However, for first-party use cases like the VSCode IDE extension, we default analytics
     /// to be enabled by default by setting this flag. Users can still opt out by setting this
@@ -640,6 +641,18 @@ struct AppServerCommand {
 
     #[command(flatten)]
     auth: codex_websocket_auth::WebsocketAuthArgs,
+}
+
+impl AppServerCommand {
+    fn can_share_daemon(&self) -> bool {
+        matches!(self.listen, codex_app_server::AppServerTransport::Stdio)
+            && self.subcommand.is_none()
+            && !self.managed_daemon
+            && self.cloud_skills_snapshot.is_none()
+            && self.code_mode_host == Default::default()
+            && self.plugin_mcp_launch == Default::default()
+            && self.auth == Default::default()
+    }
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -1384,6 +1397,9 @@ async fn dispatch_cli(
             }
         }
         Some(Subcommand::AppServer(app_server_cli)) => {
+            let allow_daemon = !interactive.no_daemon
+                && !remote_control_disabled
+                && app_server_cli.can_share_daemon();
             let AppServerCommand {
                 server_startup,
                 startup_config,
@@ -1446,6 +1462,17 @@ async fn dispatch_cli(
                         )
                     {
                         let _ = codex_app_server_daemon::maintain_stderr_log();
+                    }
+                    if allow_daemon
+                        && !strict_config
+                        && let Some(path) =
+                            Box::pin(app_server_proxy::daemon_socket(&root_config_overrides))
+                                .await?
+                    {
+                        if remote_control {
+                            codex_app_server_daemon::enable_stdio_remote_control(&path).await?;
+                        }
+                        return app_server_proxy::bridge(&path).await.map(|()| None);
                     }
                     let runtime_options = codex_app_server::AppServerRuntimeOptions {
                         log_dir_requested,
@@ -3509,6 +3536,32 @@ enabled = true
             unreachable!()
         };
         app_server
+    }
+
+    #[test]
+    fn app_server_daemon_reuse_requires_compatible_stdio() {
+        let desktop = [
+            "codex",
+            "-c",
+            "features.code_mode_host=true",
+            "app-server",
+            "--analytics-default-enabled",
+        ];
+        assert!(app_server_from_args(&desktop).can_share_daemon());
+        let remote = ["codex", "app-server", "--remote-control"];
+        assert!(app_server_from_args(&remote).can_share_daemon());
+        assert!(app_server_from_args(&["codex", "app-server"]).can_share_daemon());
+        for extra in [
+            &["--listen", "unix://", "--managed-daemon"][..],
+            &["--listen", "ws://127.0.0.1:0"],
+            &["--cloud-skills-snapshot", "skills.json"],
+            &["--plugin-mcp-launch-cwd", "tool@store", "server", "/tmp"],
+            &["--mcp-launch-cwd", "server", "/bin/tool", "/tmp"],
+            &["proxy"],
+        ] {
+            let args = [desktop.as_slice(), extra].concat();
+            assert!(!app_server_from_args(&args).can_share_daemon(), "{args:?}");
+        }
     }
 
     fn default_app_server_socket_path() -> AbsolutePathBuf {

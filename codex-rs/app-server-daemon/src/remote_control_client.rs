@@ -38,6 +38,37 @@ enum RemoteControlRpcResponse<T> {
     InvalidParams,
 }
 
+/// Match --remote-control startup: request runtime-only enablement, then let
+/// the client observe connection progress. Never retry without ephemeral=true.
+pub async fn enable_stdio_remote_control(path: &Path) -> Result<()> {
+    timeout(client::CONTROL_SOCKET_RESPONSE_TIMEOUT, async {
+        let (mut ws, _) = crate::stdio::connect(path).await?;
+        initialize_client(&mut ws).await?;
+        let method = "remoteControl/enable";
+        let params = RemoteControlEnableParams { ephemeral: true };
+        send_remote_control_request(
+            &mut ws,
+            REMOTE_CONTROL_REQUEST_ID,
+            method,
+            Some(serde_json::to_value(params)?),
+        )
+        .await?;
+        let reply: RemoteControlRpcResponse<RemoteControlEnableResponse> =
+            read_remote_control_response(&mut ws, &REMOTE_CONTROL_REQUEST_ID, method, None).await?;
+        match reply {
+            RemoteControlRpcResponse::Success(_) => {
+                ws.close(None).await.ok();
+                Ok(())
+            }
+            RemoteControlRpcResponse::InvalidParams => {
+                anyhow::bail!("daemon does not support ephemeral remote control")
+            }
+        }
+    })
+    .await
+    .context("timed out enabling remote control for stdio")?
+}
+
 pub(crate) async fn enable_remote_control(socket_path: &Path) -> Result<RemoteControlReadyStatus> {
     let mut websocket = client::connect(socket_path).await?;
     enable_remote_control_with_timeout(&mut websocket, REMOTE_CONTROL_READY_TIMEOUT).await
@@ -390,6 +421,50 @@ mod tests {
     const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
     const TEST_SERVER_NAME: &str = "owen-mbp";
     const TEST_CODEX_HOME: &str = "/tmp/codex-home";
+
+    #[tokio::test]
+    async fn stdio_remote_control_does_not_wait_for_connected() -> Result<()> {
+        let dir = TempDir::new()?;
+        let path = dir.path().join("app-server.sock");
+        let listener = UnixListener::bind(&path).await?;
+        let scenario = EnableScenario {
+            initial_notification: None,
+            enable_response: remote_control_status(RemoteControlConnectionStatus::Connecting, None),
+            after_enable_notification: None,
+            ready_timeout: Duration::ZERO,
+            reject_ephemeral_params: false,
+        };
+        let server = tokio::spawn(serve_enable_remote_control_scenario(listener, scenario));
+        enable_stdio_remote_control(&path).await?;
+        server.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stdio_remote_control_never_retries_with_persistent_enable() -> Result<()> {
+        let dir = TempDir::new()?;
+        let path = dir.path().join("app-server.sock");
+        let listener = UnixListener::bind(&path).await?;
+        let server = tokio::spawn(async move {
+            let mut ws = accept_initialized_client(listener).await?;
+            let _request = client::read_message(&mut ws).await?;
+            let rejection = JSONRPCMessage::Error(JSONRPCError {
+                id: REMOTE_CONTROL_REQUEST_ID,
+                error: JSONRPCErrorError {
+                    code: INVALID_PARAMS_ERROR_CODE,
+                    message: "Invalid params".into(),
+                    data: None,
+                },
+            });
+            client::send_message(&mut ws, &rejection).await?;
+            assert!(client::read_message(&mut ws).await.is_err());
+            Ok::<_, anyhow::Error>(())
+        });
+        let err = enable_stdio_remote_control(&path).await.unwrap_err();
+        assert!(err.to_string().contains("ephemeral remote control"));
+        server.await??;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn enable_remote_control_uses_connected_enable_response_without_later_notification()

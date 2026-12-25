@@ -974,3 +974,111 @@ model_providers.local = {{ name = "local", base_url = "{}/v1", wire_api = "respo
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stdio_desktop_starts_and_reuses_daemon() -> Result<()> {
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+    use tokio::io::AsyncWriteExt;
+    use tokio::io::BufReader;
+
+    let codex = codex_utils_cargo_bin::cargo_bin("codex")?.canonicalize()?;
+    let home = tempfile::tempdir()?;
+    let bin = home.path().join("packages/app-server-daemon/current/bin");
+    fs::create_dir_all(&bin)?;
+    std::os::unix::fs::symlink(&codex, bin.join("codex"))?;
+    let state = home.path().join("app-server-daemon");
+    codex_uds::prepare_private_socket_directory(&state).await?;
+    fs::write(
+        state.join("settings.json"),
+        r#"{"shutdownGraceSeconds":0,"updater":{"autoUpdateEnabled":false}}"#,
+    )?;
+    let command = || {
+        let mut cmd = tokio::process::Command::new(&codex);
+        cmd.env_clear()
+            .env("HOME", home.path())
+            .env("CODEX_HOME", home.path())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .current_dir(home.path())
+            .kill_on_drop(true);
+        cmd
+    };
+    let connect = |private: bool, extra_feature: bool| async move {
+        let mut cmd = command();
+        if private {
+            cmd.arg("--no-daemon");
+        }
+        if extra_feature {
+            cmd.args(["-c", "features.code_mode_host_output_truncation=true"]);
+        }
+        cmd.args(["-c", "features.code_mode_host=true", "app-server"]);
+        if !extra_feature {
+            cmd.arg("--analytics-default-enabled");
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+        let stdin = child.stdin.as_mut().context("missing stdin")?;
+        stdin.write_all(br#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"Codex Desktop","version":"1"},"capabilities":{"experimentalApi":true}}}
+{"method":"initialized"}
+{"id":2,"method":"remoteControl/status/read"}
+"#).await?;
+        let mut lines = BufReader::new(child.stdout.take().context("missing stdout")?).lines();
+        loop {
+            let line = lines
+                .next_line()
+                .await?
+                .context("stdio closed before status")?;
+            let message: serde_json::Value = serde_json::from_str(&line)?;
+            ensure!(message.get("error").is_none(), "RPC failed: {message}");
+            if message["id"] == 2 {
+                ensure!(message["result"]["status"].is_string());
+                break;
+            }
+        }
+        Ok::<_, anyhow::Error>(child)
+    };
+    let stop = || async {
+        ensure!(
+            command()
+                .args(["app-server", "daemon", "stop"])
+                .output()
+                .await?
+                .status
+                .success()
+        );
+        Ok::<_, anyhow::Error>(())
+    };
+    let result = tokio::time::timeout(Duration::from_secs(45), async {
+        let mut private = connect(true, false).await?;
+        ensure!(!state.join("daemon.pid").exists());
+        let config = home.path().join("config.toml");
+        let disabled = "[features]\ndaemon_auto_start = false\n";
+        fs::write(&config, disabled)?;
+        let mut standalone = connect(false, false).await?;
+        ensure!(!state.join("daemon.pid").exists());
+        drop(standalone.stdin.take());
+        ensure!(standalone.wait().await?.success());
+        fs::remove_file(&config)?;
+        let mut first = connect(false, true).await?;
+        let pid = fs::read(state.join("daemon.pid"))?;
+        drop(first.stdin.take());
+        ensure!(first.wait().await?.success());
+        let mut reused = connect(false, false).await?;
+        assert_eq!(fs::read(state.join("daemon.pid"))?, pid);
+        drop(reused.stdin.take());
+        ensure!(reused.wait().await?.success());
+        // Disabling auto-start still allows discovery of the existing daemon.
+        fs::write(&config, disabled)?;
+        let mut second = connect(false, true).await?;
+        assert_eq!(fs::read(state.join("daemon.pid"))?, pid);
+        stop().await?;
+        ensure!(!second.wait().await?.success());
+        ensure!(private.try_wait()?.is_none());
+        Ok::<_, anyhow::Error>(())
+    })
+    .await;
+    if !matches!(result, Ok(Ok(()))) {
+        let _ = stop().await;
+    }
+    result?
+}
