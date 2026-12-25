@@ -146,9 +146,7 @@ impl App {
                     return;
                 }
                 let editor = if edit {
-                    if opener == codex_config::types::UriBasedFileOpener::None
-                        || file.viewer.is_none()
-                    {
+                    if opener == codex_config::types::UriBasedFileOpener::None {
                         return;
                     }
                     let Some(cwd) = self.thread_cwd(thread).await.or_else(|| {
@@ -203,15 +201,17 @@ impl PathActions {
             .filter(|_| !self.desktop.is_pending() && self.scroll.is_none())
             .into_iter()
             .flat_map(move |file| {
-                file.actions().filter_map(move |(ch, label, action)| {
-                    let label = match (action, self.editor) {
-                        (Action::Open, Some(false)) => return None,
-                        (Action::Open, Some(true)) => "open in editor",
-                        (Action::Open, None) if self.hide_viewer => return None,
-                        _ => label,
-                    };
-                    Some((ch, label, FileAction::Desktop(file, action)))
-                })
+                // A verified text preview can use the configured editor even when
+                // the OS has no permitted viewer for this file.
+                let editor =
+                    (self.editor == Some(true)).then_some(('o', "open in editor", Action::Open));
+                let native = file.actions().filter(move |(_, _, action)| {
+                    *action != Action::Open || (self.editor.is_none() && !self.hide_viewer)
+                });
+                editor
+                    .into_iter()
+                    .chain(native)
+                    .map(move |(ch, label, action)| (ch, label, FileAction::Desktop(file, action)))
             })
     }
 

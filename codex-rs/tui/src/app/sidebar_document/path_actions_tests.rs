@@ -6,6 +6,31 @@ use crate::sidebar_file::Viewer;
 use pretty_assertions::assert_eq;
 use tokio::sync::oneshot;
 
+#[tokio::test]
+async fn text_editor_does_not_require_a_native_viewer() -> color_eyre::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Makefile");
+    std::fs::write(&path, "all:\n")?;
+    let path = PathUri::from_host_native_path(&path)?;
+    let file = LocalFile::inspect(&path).await.unwrap();
+    assert_eq!(file.viewer, None);
+    let mut actions = PathActions::default();
+    actions.set_local_file(Some(file));
+    actions.begin_frame(&FrameRequester::test_dummy());
+    let keys = RuntimeKeymap::defaults();
+    let key = KeyEvent::from(KeyCode::Char('o'));
+    for editor in [None, Some(false), Some(true)] {
+        actions.editor = editor;
+        let expected = (editor == Some(true)).then_some(FileAction::Desktop(file, Action::Open));
+        assert_eq!(actions.desktop_key(key, &keys), expected);
+        assert_eq!(
+            actions.desktop_actions().find(|item| item.0 == 'o'),
+            expected.map(|action| ('o', "open in editor", action))
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn launch_and_copy_do_not_hide_each_others_errors() {
     let frames = FrameRequester::test_dummy();
